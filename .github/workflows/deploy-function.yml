@@ -1,0 +1,31 @@
+# Deploys the ielts-ai edge function whenever its source changes on main.
+# Needs two repository secrets:
+#   SUPABASE_ACCESS_TOKEN  — Supabase › Account › Access Tokens › Generate new token
+#   SUPABASE_PROJECT_REF   — the project ref, e.g. jyxpdrxnifiwggqrfyrc
+name: Deploy edge function
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/**'
+      - '.github/workflows/deploy-function.yml'
+  workflow_dispatch:        # lets you run it by hand from the Actions tab
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Deploy ielts-ai
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          supabase functions deploy ielts-ai \
+            --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}" \
+            --no-verify-jwt

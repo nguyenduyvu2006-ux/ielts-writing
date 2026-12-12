@@ -1167,3 +1167,7 @@ textarea#essay:focus { outline: none; border-color: var(--accent); background: v
 .check-hint { display: block; font-style: normal; font-size: 0.8125rem; color: var(--muted-2); margin-top: 2px; }
 .checklist li { align-items: flex-start; }
 .checklist li .icon { margin-top: 3px; }
+.brief { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; margin: 0 0 14px; border-radius: var(--r-md); background: var(--accent-soft); }
+.brief-n { flex: none; font-size: 0.6875rem; font-weight: 700; color: var(--accent-ink); background: var(--surface); border-radius: var(--r-pill); padding: 3px 9px; letter-spacing: 0.04em; }
+.brief-ask { margin: 0; font-size: 1rem; font-weight: 650; color: var(--text); line-height: 1.4; }
+.brief-note { margin: 4px 0 0; font-size: 0.875rem; color: var(--muted); line-height: 1.45; }

@@ -326,15 +326,80 @@
     return { subject: 'Thailand', unit: 'millions', a: 12, b: 38, yearA: 1995, yearB: 2020, topic: 'Number of international tourists visiting three countries', up: true, size: 0.68 };
   }
 
+  /* Each round asks for a DIFFERENT shape of sentence. There is no single
+     correct template, so the drill must not score against one. */
+  const BANNED_COMMON = /\b(rise|rises|rose|risen|rising|fall|falls|fell|fallen|falling|increase\w*|decrease\w*|declin\w*|drop\w*|grow\w*|grew)\b/i;
+  const COMPARATIVE = /\b(twice|three times|four times|half|as \w+ as|more than|less than|higher than|lower than|greater than|compared with|compared to|whereas|while)\b/i;
+  const NOUN_START = /^(there (was|were|has been|had been)|a |an |the )/i;
+
+  function briefsFor(task) {
+    const dir = task.up ? 'up' : 'down';
+    const hasFigure = (v) => reportsFigure(v, task.a, task.unit) || reportsFigure(v, task.b, task.unit, { from: task.a });
+    const bothFigures = (v) => reportsFigure(v, task.a, task.unit) && reportsFigure(v, task.b, task.unit, { from: task.a });
+    const directionRight = (v) => {
+      const up = RISE_RE.test(v), down = FALL_RE.test(v);
+      if (up && !down) return task.up;
+      if (down && !up) return !task.up;
+      return COMPARATIVE.test(v) || /\b(doubl|tripl|halv)\w*/i.test(v);   // conveyed by comparison instead
+    };
+    const magnitude = (v) => DEGREE_WORDS.some((w) => new RegExp('\\b' + w, 'i').test(v))
+      || /\b(?:\d+(?:\.\d+)?|two|three|four|five|ten)\s+times\b/i.test(v)
+      || /\b(doubl|tripl|quadrupl|halv)\w*/i.test(v);
+
+    return [
+      { ask: 'Describe this change in one sentence.',
+        note: 'Any wording you like — just get the figures and the direction right.',
+        checks: [
+          { label: 'Both figures are there, in any form', hint: 'digits, words, or a proportion like “almost a quarter”', test: bothFigures },
+          { label: `The direction matches the data (it went ${dir})`, test: directionRight },
+        ] },
+
+      { ask: 'Now say it without using either number.',
+        note: 'Use a proportion or a multiple instead — “almost a quarter”, “more than doubled”.',
+        checks: [
+          { label: 'No bare figures', hint: 'this round is about proportions, not digits', test: (v) => !/\d/.test(v.replace(new RegExp('\\b(' + task.yearA + '|' + task.yearB + ')\\b', 'g'), '')) },
+          { label: 'The size of the change is clear', hint: '“almost doubled”, “a sharp rise”, “over twice”', test: magnitude },
+          { label: `The direction matches the data (it went ${dir})`, test: directionRight },
+        ] },
+
+      { ask: 'Start with a noun phrase, not the subject.',
+        note: '“There was a sharp rise in…”, “A steady decline in… was recorded.”',
+        checks: [
+          { label: 'Starts with There was / A / An / The', test: (v) => NOUN_START.test(v.trim()) },
+          { label: 'At least one figure is there', test: hasFigure },
+          { label: `The direction matches the data (it went ${dir})`, test: directionRight },
+        ] },
+
+      { ask: 'Say it without rise, fall, increase, decrease, grow or drop.',
+        note: 'Reach for climbed, soared, slipped, tumbled, doubled, halved, overtook…',
+        checks: [
+          { label: 'None of those six words', test: (v) => !BANNED_COMMON.test(v) },
+          { label: 'The change is still clear', hint: 'another verb, or a comparison', test: (v) => directionRight(v) || COMPARATIVE.test(v) },
+          { label: 'At least one figure is there', test: hasFigure },
+        ] },
+
+      { ask: 'Compare the two years in a single sentence.',
+        note: '“…was twice as high as…”, “…compared with… in…”',
+        checks: [
+          { label: 'Uses a comparison', hint: 'twice as high as, compared with, whereas…', test: (v) => COMPARATIVE.test(v) },
+          { label: 'Both years are named', test: (v) => new RegExp('\\b' + task.yearA + '\\b').test(v) && new RegExp('\\b' + task.yearB + '\\b').test(v) },
+          { label: 'At least one figure is there', test: hasFigure },
+        ] },
+    ];
+  }
+
   function mountData(el) {
     let task = makeDataTask();
+    let briefs = briefsFor(task);
+    let bi = Math.floor(Math.random() * briefs.length);
 
     const draw = () => {
       const fmt = (v) => fmtUnit(v, task.unit);
+      const brief = briefs[bi];
       el.innerHTML = `
         <div class="drill-head">
           <span class="drill-kind">Task 1 · describing data</span>
-          <button class="btn btn-ghost" data-act="skip">${ico('refresh')}New numbers</button>
+          <button class="btn btn-ghost" data-act="skip">${ico('refresh')}New round</button>
         </div>
         <p class="muted drill-topic">${esc(task.topic)}</p>
         <div class="datacard">
@@ -345,11 +410,18 @@
             <span class="datapoint"><b>${esc(fmt(task.b))}</b><i>${esc(task.yearB)}</i></span>
           </div>
         </div>
-        <label class="drill-label" for="dataInput">Write ONE sentence describing this change</label>
-        <textarea id="dataInput" class="drill-input" rows="3" placeholder="The figure for… rose steadily from… to…"></textarea>
+        <div class="brief">
+          <span class="brief-n">${bi + 1}/${briefs.length}</span>
+          <div>
+            <p class="brief-ask">${esc(brief.ask)}</p>
+            <p class="brief-note">${esc(brief.note)}</p>
+          </div>
+        </div>
+        <textarea id="dataInput" class="drill-input" rows="3" aria-label="Your sentence"></textarea>
         <ul class="checklist" id="dataChecks"></ul>
         <div class="drill-actions">
           <button class="btn btn-secondary" data-act="ai">${ico('spark')}Ask AI to check</button>
+          <button class="btn btn-ghost" data-act="next">Next way of saying it</button>
         </div>
         <div id="dataAi"></div>
         <div id="dataOut"></div>`;
@@ -358,92 +430,56 @@
       const list = el.querySelector('#dataChecks');
       const out = el.querySelector('#dataOut');
 
-      const CHECKS = [
-        { label: `Reports the ${task.yearA} figure`,
-          hint: `${fmt(task.a)} — a number, a word, or a proportion like “almost a quarter”`,
-          test: (v) => reportsFigure(v, task.a, task.unit) },
-        { label: `Reports the ${task.yearB} figure`,
-          hint: `${fmt(task.b)} — or imply it, e.g. “doubled”`,
-          test: (v) => reportsFigure(v, task.b, task.unit, { from: task.a }) },
-        { label: 'Names a year',
-          test: (v) => new RegExp('\\b(' + task.yearA + '|' + task.yearB + ')\\b').test(v) },
-        { label: 'Describes the change, the right way',
-          hint: `a verb or a noun — and the figure went ${task.up ? 'UP' : 'DOWN'}`,
-          test: (v) => {
-            if (!TREND_WORDS.some((w) => new RegExp('\\b' + w, 'i').test(v))) return false;
-            const up = RISE_RE.test(v), down = FALL_RE.test(v);
-            if (up && !down) return task.up;           // said it rose
-            if (down && !up) return !task.up;          // said it fell
-            return true;                               // both or neither: not ours to judge
-          } },
-        { label: 'Says how big the change was',
-          hint: 'steadily / sharply — or “a steady rise”, “doubled”, “over twice”',
-          test: (v) => DEGREE_WORDS.some((w) => new RegExp('\\b' + w, 'i').test(v))
-                    || /\b(?:\d+(?:\.\d+)?|two|three|four|five|ten)\s+times\b/i.test(v) },
-        { label: 'Stays within one sentence',
-          test: (v) => (v.match(/[.!?](\s|$)/g) || []).length <= 1 },
-      ];
-
-      const models = () => {
-        const adv = task.size > 0.5 ? 'dramatically' : task.size > 0.25 ? 'significantly' : 'steadily';
-        const noun = adv === 'dramatically' ? 'a dramatic' : adv === 'significantly' ? 'a significant' : 'a steady';
-        return [
-          `The figure for ${task.subject} ${task.up ? 'rose' : 'fell'} ${adv} from ${fmt(task.a)} in ${task.yearA} to ${fmt(task.b)} in ${task.yearB}.`,
-          `There was ${noun} ${task.up ? 'increase' : 'decrease'} in ${task.subject}, from ${fmt(task.a)} in ${task.yearA} to ${fmt(task.b)} in ${task.yearB}.`,
-          `${task.subject} saw its figure ${task.up ? 'climb' : 'drop'} from ${fmt(task.a)} to ${fmt(task.b)} over the ${task.yearB - task.yearA}-year period.`,
-        ].map((l) => `<blockquote class="g-ex">${esc(l)}</blockquote>`).join('');
-      };
-
       let wasDone = false;
       const update = () => {
         const v = input.value.trim();
-        const states = CHECKS.map((c) => ({ label: c.label, hint: c.hint, ok: v ? c.test(v) : false }));
+        const states = brief.checks.map((c) => ({ label: c.label, hint: c.hint, ok: v ? c.test(v) : false }));
         list.innerHTML = states.map((c) =>
           `<li class="${c.ok ? 'is-ok' : ''}">${ico(c.ok ? 'check' : 'x')}<span>${esc(c.label)}${!c.ok && c.hint ? `<i class="check-hint">${esc(c.hint)}</i>` : ''}</span></li>`).join('');
         const done = states.every((c) => c.ok);
         if (done && !wasDone) {
-          out.innerHTML = `<div class="drill-win">${ico('check')}<div><b>All six.</b> Other ways to say the same thing:</div></div>` + models();
-        } else if (!done) {
-          out.innerHTML = '';
-        }
+          out.innerHTML = `<div class="drill-win">${ico('check')}<div><b>That works.</b> Try the next way of saying it, or ask the AI how natural it sounds.</div></div>`;
+        } else if (!done) out.innerHTML = '';
         wasDone = done;
       };
 
       input.addEventListener('input', update);
       update();
       input.focus();
-      el.querySelector('[data-act="skip"]').addEventListener('click', () => { task = makeDataTask(); draw(); });
+
+      el.querySelector('[data-act="skip"]').addEventListener('click', () => {
+        task = makeDataTask(); briefs = briefsFor(task); bi = Math.floor(Math.random() * briefs.length); draw();
+      });
+      el.querySelector('[data-act="next"]').addEventListener('click', () => {
+        bi = (bi + 1) % briefs.length; draw();            // same data, different shape
+      });
 
       el.querySelector('[data-act="ai"]').addEventListener('click', async (e) => {
         const v = input.value.trim();
-        const out = el.querySelector('#dataAi');
+        const aiOut = el.querySelector('#dataAi');
         if (v.split(/\s+/).filter(Boolean).length < 4) {
-          out.innerHTML = `<p class="error">${ico('alert')}Write a few more words first.</p>`;
+          aiOut.innerHTML = `<p class="error">${ico('alert')}Write a few more words first.</p>`;
           return;
         }
         const btn = e.currentTarget;
         btn.disabled = true;
-        out.innerHTML = `<p class="muted drill-loading">Asking the AI…</p>`;
+        aiOut.innerHTML = `<p class="muted drill-loading">Asking the AI…</p>`;
         try {
           const r = await AI.call({
-            action: 'sentence',
-            targetBand: band(),
-            subject: task.subject,
-            unit: task.unit,
-            from: task.a, to: task.b,
-            yearFrom: task.yearA, yearTo: task.yearB,
-            topic: task.topic,
-            attempt: v,
+            action: 'sentence', targetBand: band(),
+            subject: task.subject, unit: task.unit,
+            from: task.a, to: task.b, yearFrom: task.yearA, yearTo: task.yearB,
+            topic: task.topic, brief: brief.ask, attempt: v,
           });
-          out.innerHTML = `<div class="drill-result">
+          aiOut.innerHTML = `<div class="drill-result">
             <div class="verdict ${r.accurate ? 'is-good' : 'is-bad'}">${ico(r.accurate ? 'check' : 'alert')}<span>${esc(r.verdict)}</span></div>
             ${(r.issues || []).length ? `<ul class="drill-issues">${r.issues.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}
-            ${(r.better || []).length ? `<div class="g-label">Stronger ways to say it</div>${r.better.map((b) => `<blockquote class="g-ex">${esc(b)}</blockquote>`).join('')}` : ''}
+            ${(r.better || []).length ? `<div class="g-label">Stronger ways to say it</div>${r.better.map((x) => `<blockquote class="g-ex">${esc(x)}</blockquote>`).join('')}` : ''}
           </div>`;
         } catch (err) {
           const stale = /unknown action/i.test(err.message);
-          out.innerHTML = `<p class="error">${ico('alert')}${esc(stale
-            ? 'The AI check needs the updated ielts-ai function deployed in Supabase. The checklist above still works without it.'
+          aiOut.innerHTML = `<p class="error">${ico('alert')}${esc(stale
+            ? 'The AI check needs the updated ielts-ai function deployed in Supabase. The checks above still work without it.'
             : err.message)}</p>`;
         }
         btn.disabled = false;
@@ -652,7 +688,7 @@
     { id: 'paraphrase', name: 'Rewrite the prompt', icon: 'pen',
       desc: 'Counts, as you type, how much of the prompt you are still reusing.', cost: 'Free · AI check optional', mount: mountParaphrase },
     { id: 'data', name: 'Describe the data', icon: 'chart',
-      desc: 'Two real figures from a chart. The checks tick themselves as you type.', cost: 'Free · AI check optional', mount: mountData },
+      desc: 'Two real figures, five different ways to describe them. Scored as you type.', cost: 'Free · AI check optional', mount: mountData },
     { id: 'figures', name: 'Check the figures', icon: 'target',
       desc: 'Five statements about a real chart. Some are wrong — find them.', cost: 'Free', mount: mountFigures },
   ];
