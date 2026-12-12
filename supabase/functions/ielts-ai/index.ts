@@ -240,3 +240,5 @@ Be encouraging but honest: if the meaning changed, say so plainly.`;
     });
   }
 });
+
+// deploy check: 2026-12-12T06:11Z
