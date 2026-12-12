@@ -348,15 +348,7 @@
   /* ───────── public ───────── */
   const ALL = () => TASK1_BANK.concat(PROCESS_BANK, MAP_BANK);
 
-  window.generateTask1 = function (kind) {
-    const pool = kind && kind !== 'any' ? ALL().filter((s) => s.type === kind) : ALL();
-    const scn = pick(pool);
-    let d = null;
-    if (scn.type === 'line') d = genLine(scn);
-    else if (scn.type === 'bar' || scn.type === 'table') d = genBar(scn);
-    else if (scn.type === 'pie') d = genPie(scn);
-    else if (scn.type === 'mixed') d = genMixed(scn);
-
+  function buildTask(scn, d) {
     return {
       id: scn.id, type: scn.type, title: scn.title, data: d, scn,
       prompt: promptFor(scn, d),
@@ -378,5 +370,26 @@
         else if (scn.type === 'map') renderMap(el, scn);
       },
     };
+  }
+
+  window.generateTask1 = function (kind) {
+    const pool = kind && kind !== 'any' ? ALL().filter((s) => s.type === kind) : ALL();
+    const scn = pick(pool);
+    let d = null;
+    if (scn.type === 'line') d = genLine(scn);
+    else if (scn.type === 'bar' || scn.type === 'table') d = genBar(scn);
+    else if (scn.type === 'pie') d = genPie(scn);
+    else if (scn.type === 'mixed') d = genMixed(scn);
+    return buildTask(scn, d);
+  };
+
+  /* Enough to rebuild the exact same question later (draft resume, sync). */
+  window.serializeTask1 = (t) => ({ id: t.id, type: t.type, data: t.data });
+
+  window.restoreTask1 = function (saved) {
+    if (!saved || !saved.id) return null;
+    const scn = ALL().find((x) => x.id === saved.id);
+    if (!scn) return null;                       // bank changed under us
+    return buildTask(scn, saved.data || null);
   };
 })();

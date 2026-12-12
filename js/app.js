@@ -5,6 +5,7 @@
   const LS_BAND = 'iwl_band';
   const LS_HIST = 'iwl_history';
   const LS_GUIDE = 'iwl_guide';
+  const LS_DRAFT = 'iwl_draft';
 
   const MODES = {
     1: [['full', 'Full answer'], ['intro', 'Introduction'], ['overview', 'Overview'], ['body', 'Body paragraph']],
@@ -32,7 +33,7 @@
   function go(view) {
     document.querySelectorAll('.view').forEach((v) => (v.hidden = v.id !== 'view-' + view));
     window.scrollTo(0, 0);
-    if (view === 'home') renderResume();
+    if (view === 'home') renderHome();
     if (view === 'history') { renderHistory(); renderProgress(); }
     if (view === 'drills') renderDrillGrid($('drillGrid'));
   }
@@ -70,7 +71,7 @@
   if (state.band) { setBand(state.band); $('bandSetup').hidden = true; }
 
   /* ───────── task selection ───────── */
-  document.querySelectorAll('.task-card').forEach((c) => c.addEventListener('click', () => {
+  document.querySelectorAll('[data-task]').forEach((c) => c.addEventListener('click', () => {
     if (!state.band) { setBand(6.5); }
     startTask(Number(c.dataset.task));
   }));
@@ -105,6 +106,7 @@
   $('newTaskBtn').addEventListener('click', newTask);
 
   function newTask() {
+    clearDraft();
     state.model = null;
     $('modelPanel').hidden = true;
     if (state.task === 1) {
@@ -170,7 +172,11 @@
   essay.addEventListener('input', () => {
     updateWords();
     if (!state.timer.start && essay.value.trim()) startTimer();
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(saveDraft, 600);
   });
+  window.addEventListener('pagehide', saveDraft);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveDraft(); });
   function startTimer() {
     state.timer.start = Date.now();
     state.timer.int = setInterval(tick, 1000);
@@ -211,6 +217,7 @@
       state.result = await AI.call(payload('grade'));
       state.model = null;
       state.returnTo = 'practice';
+      clearDraft();
       saveAttempt();
       showResults();
     } catch (e) { showErr(e.message); }
@@ -269,7 +276,12 @@
     try { state.model = await AI.call(payload('model')); renderModel($('resModel'), state.model); } catch (err) { alert(err.message); }
     busy(false);
   });
-  $('backToPractice').addEventListener('click', () => { if (state.returnTo === 'history') return go('history'); state.editing = true; go('practice'); });
+  $('backToPractice').addEventListener('click', () => {
+    if (state.returnTo === 'history') return go('history');
+    if (state.returnTo === 'home') return go('home');
+    state.editing = true;
+    go('practice');
+  });
   $('tryAgainBtn').addEventListener('click', () => { state.editing = true; go('practice'); essay.focus(); });
   $('newFromResults').addEventListener('click', () => { newTask(); go('practice'); });
 
@@ -312,30 +324,175 @@
   });
   $('clearHistory').addEventListener('click', () => { if (confirm('Delete all saved attempts?')) { localStorage.removeItem(LS_HIST); renderHistory(); } });
 
-  /* ───────── home resume strip ───────── */
-  function renderResume() {
-    const h = loadHist();
-    const card = $('resumeCard');
-    if (!h.length) { card.hidden = true; return; }
-    card.hidden = false;
-    const last = h[0];
-    $('resumeBand').textContent = fmtScore(last.result.overall);
+  /* ───────── draft autosave ─────────
+     Losing half an essay to a closed tab is the worst thing this app could do,
+     so the answer is written to disk as it is typed. */
+  let draftTimer = null;
+  function saveDraft() {
+    const text = essay.value;
+    if (!state.current || !text.trim()) { clearDraft(); return; }
+    const d = {
+      at: Date.now(),
+      task: state.task,
+      mode: state.mode,
+      kind: state.kind,
+      band: state.band,
+      text,
+      elapsed: state.timer.start ? Math.floor((Date.now() - state.timer.start) / 1000) : 0,
+      prompt: state.current.prompt,
+    };
+    if (state.task === 1) d.chart = serializeTask1(state.current);
+    else d.q = { type: state.current.type, title: state.current.title, topic: state.current.topic, para: state.current.para, q: state.current.q };
+    try { localStorage.setItem(LS_DRAFT, JSON.stringify(d)); } catch { /* quota — nothing we can do */ }
+  }
+  function loadDraft() {
+    try {
+      const d = JSON.parse(localStorage.getItem(LS_DRAFT));
+      if (!d || !d.text || !d.text.trim()) return null;
+      d.words = d.text.trim().split(/\s+/).filter(Boolean).length;
+      return d;
+    } catch { return null; }
+  }
+  function clearDraft() { localStorage.removeItem(LS_DRAFT); }
 
-    const days = Math.floor((Date.now() - new Date(last.date).getTime()) / 86400000);
-    const when = days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
-    const gap = state.band - Number(last.result.overall);
-    $('resumeLine').innerHTML = `Your last answer was <b>Task ${last.task}</b>, ${esc(when)}.` +
-      (gap > 0 ? ` You are <b>${gap.toFixed(1)}</b> from your target of ${fmtBand(state.band)}.`
-               : ' You are at or above your target.');
+  function resumeDraft() {
+    const d = loadDraft();
+    if (!d) return false;
+    state.task = d.task; state.mode = d.mode; state.kind = d.kind || 'any';
+    if (d.band) setBand(d.band);
+    $('practiceTitle').textContent = d.task === 1 ? 'Task 1 — Academic' : 'Task 2 — Essay';
+    $('filterLabel').textContent = d.task === 1 ? 'Chart type' : 'Question type';
+    $('kindSelect').innerHTML = (d.task === 1 ? KINDS1 : KINDS2).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+    $('kindSelect').value = state.kind;
+    renderModePills();
+    $('guidePanel').hidden = localStorage.getItem(LS_GUIDE) !== '1';
+
+    let ok = false;
+    if (d.task === 1 && d.chart) {
+      const t = restoreTask1(d.chart);
+      if (t) { state.current = t; $('promptText').textContent = t.prompt; t.render($('chartArea')); ok = true; }
+    } else if (d.task === 2 && d.q) {
+      state.current = { ...d.q, prompt: d.q.q || d.prompt, rubric: 'Give reasons for your answer and include any relevant examples from your own knowledge or experience. Write at least 250 words.' };
+      $('chartArea').innerHTML = `<span class="band-tag">${esc(d.q.title)}${d.q.topic ? ' · ' + esc(d.q.topic) : ''}</span>`;
+      $('promptText').textContent = state.current.prompt;
+      ok = true;
+    }
+    if (!ok) { clearDraft(); return false; }           // question no longer in the bank
+
+    state.editing = true;
+    resetEditor();
+    essay.value = d.text;
+    updateWords();
+    updateRubric();
+    if (d.elapsed > 0) { state.timer.start = Date.now() - d.elapsed * 1000; state.timer.int = setInterval(tick, 1000); tick(); }
+    go('practice');
+    return true;
+  }
+
+  /* ───────── what to do next ───────── */
+  function recommend() {
+    const h = loadHist();
+    const draft = loadDraft();
+    if (draft && draft.words >= 5) {
+      return {
+        kind: 'resume',
+        title: `Finish your Task ${draft.task} answer`,
+        reason: `You left ${draft.words} word${draft.words > 1 ? 's' : ''} unfinished${draft.at ? ' ' + ago(draft.at) : ''}.`,
+        cta: 'Continue writing',
+        run: () => { if (!resumeDraft()) { clearDraft(); renderHome(); } },
+      };
+    }
+    if (!h.length) {
+      return {
+        kind: 'task', task: 1, mode: 'full',
+        title: 'Task 1 — write a full answer',
+        reason: 'Start here: it is half the length of Task 2, and the chart gives you something concrete to describe.',
+        cta: 'Start · 20 min',
+        run: () => startTask(1),
+      };
+    }
+
+    const days = Math.floor((Date.now() - new Date(h[0].date).getTime()) / 86400000);
+    const t1 = h.filter((a) => a.task === 1).length;
+    const t2 = h.length - t1;
 
     // weakest criterion across everything saved
     const sums = { c1: 0, c2: 0, c3: 0, c4: 0 }; let n = 0;
     h.forEach((a) => { const sc = a.result.scores || {}; if (sc.c1 != null) { n++; ['c1','c2','c3','c4'].forEach((k) => { sums[k] += Number(sc[k]) || 0; }); } });
-    if (n) {
-      const avgs = Object.keys(sums).map((k) => ({ k, v: sums[k] / n })).sort((a, b) => a.v - b.v);
-      $('resumeWeak').textContent = `Weakest so far: ${CRIT_NAMES[avgs[0].k]} (${avgs[0].v.toFixed(1)} average over ${n} answer${n > 1 ? 's' : ''}).`;
-    } else $('resumeWeak').textContent = '';
+    const weak = n ? Object.keys(sums).map((k) => ({ k, v: sums[k] / n })).sort((a, b) => a.v - b.v)[0] : null;
+
+    if (days >= 4) {
+      return {
+        kind: 'drill', drill: 'paraphrase',
+        title: 'Warm up — rewrite the prompt',
+        reason: `It has been ${days} days. Two minutes on a short drill beats staring at a blank 40-minute essay.`,
+        cta: 'Start drill',
+        run: () => { go('drills'); openDrill('paraphrase'); },
+      };
+    }
+    if (t2 === 0 && t1 >= 2) {
+      return {
+        kind: 'task', task: 2, mode: 'full',
+        title: 'Task 2 — write a full essay',
+        reason: 'You have only done Task 1. Task 2 carries twice the marks of Task 1 in the real test.',
+        cta: 'Start · 40 min',
+        run: () => startTask(2),
+      };
+    }
+    if (weak && weak.k === 'c3') {
+      return {
+        kind: 'drill', drill: 'paraphrase',
+        title: 'Rewrite the prompt',
+        reason: `Lexical Resource is your weakest criterion (${weak.v.toFixed(1)} average). Paraphrasing is the fastest way to lift it.`,
+        cta: 'Start drill',
+        run: () => { go('drills'); openDrill('paraphrase'); },
+      };
+    }
+    if (weak && weak.k === 'c1') {
+      return {
+        kind: 'drill', drill: 'figures',
+        title: 'Check the figures',
+        reason: `Task Achievement is your weakest criterion (${weak.v.toFixed(1)} average). Misreading the chart is the usual cause.`,
+        cta: 'Start drill',
+        run: () => { go('drills'); openDrill('figures'); },
+      };
+    }
+    if (weak && weak.k === 'c2') {
+      return {
+        kind: 'task', task: 1, mode: 'overview',
+        title: 'Task 1 — overview only',
+        reason: `Coherence is your weakest criterion (${weak.v.toFixed(1)} average). The overview is where it shows most, and it takes five minutes.`,
+        cta: 'Start · 5 min',
+        run: () => { startTask(1); state.mode = 'overview'; renderModePills(); resetEditor(); updateRubric(); },
+      };
+    }
+    const next = t1 <= t2 ? 1 : 2;
+    return {
+      kind: 'task', task: next, mode: 'full',
+      title: `Task ${next} — write a full answer`,
+      reason: next === 1
+        ? 'Keep both tasks in rotation — you have written more Task 2 lately.'
+        : 'Keep both tasks in rotation — you have written more Task 1 lately.',
+      cta: `Start · ${next === 1 ? 20 : 40} min`,
+      run: () => startTask(next),
+    };
   }
+
+  const ago = (ts) => {
+    const d = Math.floor((Date.now() - ts) / 86400000);
+    return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`;
+  };
+
+  /* ───────── home ───────── */
+  function renderHome() {
+    const d = loadDraft();
+    const bar = $('resumeBar');
+    if (!d) { bar.hidden = true; return; }
+    bar.hidden = false;
+    $('resumeTitle').textContent = `Continue your Task ${d.task} answer`;
+    $('resumeMeta').textContent = `${d.words} word${d.words > 1 ? 's' : ''} · ${ago(d.at)}`;
+  }
+  $('resumeBar').addEventListener('click', () => { if (!resumeDraft()) { clearDraft(); renderHome(); } });
 
   /* ───────── drills ───────── */
   function renderDrillGrid(el) {
@@ -361,7 +518,6 @@
   document.addEventListener('click', (e) => {
     const card = e.target.closest('.drill-card');
     if (!card) return;
-    if (card.closest('#drillGridHome')) { go('drills'); }
     openDrill(card.dataset.drill);
   });
 
@@ -440,6 +596,5 @@
 
   /* ───────── init ───────── */
   $('demoNote').hidden = !AI.isDemo();
-  renderDrillGrid($('drillGridHome'));
-  renderResume();
+  renderHome();
 })();

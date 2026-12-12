@@ -43,25 +43,40 @@
 
 <!-- ───────── HOME ───────── -->
 <section id="view-home" class="view">
-  <div class="hero">
-    <h1>Practice IELTS Writing with AI feedback</h1>
-    <p>Random charts, real exam questions, and feedback written for <b>your</b> band.</p>
+
+  <!-- Only appears when something was left half-written -->
+  <button class="resumebar glass" id="resumeBar" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg>
+    <span class="resumebar-text">
+      <b id="resumeTitle">Continue writing</b>
+      <i id="resumeMeta"></i>
+    </span>
+    <span class="resumebar-go" aria-hidden="true">→</span>
+  </button>
+
+  <!-- Three ways in. That is the whole home page. -->
+  <div class="tiles">
+    <button class="tile" data-task="1">
+      <span class="tile-ico"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg></span>
+      <span class="tile-name">Task 1</span>
+      <span class="tile-desc">Describe a chart, table, process or map</span>
+      <span class="tile-meta">20 min · 150+ words</span>
+    </button>
+    <button class="tile" data-task="2">
+      <span class="tile-ico"><svg class="icon" aria-hidden="true"><use href="#i-doc"/></svg></span>
+      <span class="tile-name">Task 2</span>
+      <span class="tile-desc">Write an essay on an exam question</span>
+      <span class="tile-meta">40 min · 250+ words</span>
+    </button>
+    <button class="tile" data-go="drills">
+      <span class="tile-ico"><svg class="icon" aria-hidden="true"><use href="#i-target"/></svg></span>
+      <span class="tile-name">Practice</span>
+      <span class="tile-desc">Short drills, scored as you type</span>
+      <span class="tile-meta">2–5 min · free</span>
+    </button>
   </div>
 
-  <!-- Returning learner: where they are, and the fastest way back in -->
-  <div class="resume glass" id="resumeCard" hidden>
-    <div class="resume-main">
-      <div class="resume-stat"><b id="resumeBand">—</b><i>last band</i></div>
-      <div class="resume-sep" aria-hidden="true"></div>
-      <div class="resume-text">
-        <p id="resumeLine">Welcome back.</p>
-        <p class="muted" id="resumeWeak"></p>
-      </div>
-    </div>
-    <button class="btn btn-ghost" data-go="history"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span class="btn-label">Progress</span></button>
-  </div>
-
-  <!-- Target band: a prompt the first time, a quiet setting after that -->
+  <!-- Target band: a setting, shown only until it is chosen -->
   <div class="card" id="bandSetup">
     <h2>Choose your target band</h2>
     <p class="muted">Everything the AI writes is pitched here — a model answer you can actually copy, not a Band 9 essay.</p>
@@ -74,25 +89,6 @@
       <button class="band-btn" data-band="8" aria-pressed="false">8.0+</button>
     </div>
   </div>
-
-  <h2 class="section-head">Write a full answer</h2>
-  <p class="section-sub">Timed, like the exam. You get band scores and a rewrite at your level.</p>
-  <div class="task-grid">
-    <button class="task-card" data-task="1">
-      <span class="task-num">Task 1</span>
-      <span class="task-name">Charts, tables, processes, maps</span>
-      <span class="task-desc">A new chart every time · 20 minutes · 150+ words</span>
-    </button>
-    <button class="task-card" data-task="2">
-      <span class="task-num">Task 2</span>
-      <span class="task-name">Essay</span>
-      <span class="task-desc">Opinion, discussion, problem/solution… · 40 minutes · 250+ words</span>
-    </button>
-  </div>
-
-  <h2 class="section-head">Short drills</h2>
-  <p class="section-sub">A few minutes each, scored in the browser as you type — no waiting, no cost.</p>
-  <div class="drill-grid" id="drillGridHome"></div>
 
   <p class="demo-note" id="demoNote" hidden><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>Demo mode — AI is not connected yet. Results are sample data. See README to connect.</p>
 </section>
