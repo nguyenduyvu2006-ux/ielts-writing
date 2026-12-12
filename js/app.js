@@ -15,6 +15,7 @@
   const WORD_TARGET = { 1: { full: 150, intro: 0, overview: 0, body: 0 }, 2: { full: 250, intro: 0, body: 0, conclusion: 0 } };
   const TIME_LIMIT = { 1: 20 * 60, 2: 40 * 60 };
   const CRIT = { 1: 'Task Achievement', 2: 'Task Response' };
+  const CRIT_NAMES = { c1: 'Task Achievement / Response', c2: 'Coherence & Cohesion', c3: 'Lexical Resource', c4: 'Grammar' };
 
   const state = {
     band: Number(localStorage.getItem(LS_BAND)) || 0,
@@ -31,6 +32,7 @@
   function go(view) {
     document.querySelectorAll('.view').forEach((v) => (v.hidden = v.id !== 'view-' + view));
     window.scrollTo(0, 0);
+    if (view === 'home') renderResume();
     if (view === 'history') { renderHistory(); renderProgress(); }
     if (view === 'drills') renderDrillGrid($('drillGrid'));
   }
@@ -49,8 +51,23 @@
     if (state.current) renderGuide();
   }
   const fmtBand = (b) => (b >= 8 ? '8.0+' : Number(b).toFixed(1));
-  $('bandGrid').addEventListener('click', (e) => { const b = e.target.closest('.band-btn'); if (b) setBand(Number(b.dataset.band)); });
-  if (state.band) setBand(state.band);
+  $('bandGrid').addEventListener('click', (e) => {
+    const b = e.target.closest('.band-btn');
+    if (!b) return;
+    setBand(Number(b.dataset.band));
+    if (!bandPickerPinned) $('bandSetup').hidden = true;   // chosen — get out of the way
+  });
+
+  // The band is a setting, not a step: show the picker only until it is set.
+  let bandPickerPinned = false;
+  $('bandChip').addEventListener('click', () => {
+    bandPickerPinned = true;
+    go('home');
+    $('bandSetup').hidden = false;
+    $('bandSetup').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+
+  if (state.band) { setBand(state.band); $('bandSetup').hidden = true; }
 
   /* ───────── task selection ───────── */
   document.querySelectorAll('.task-card').forEach((c) => c.addEventListener('click', () => {
@@ -295,6 +312,31 @@
   });
   $('clearHistory').addEventListener('click', () => { if (confirm('Delete all saved attempts?')) { localStorage.removeItem(LS_HIST); renderHistory(); } });
 
+  /* ───────── home resume strip ───────── */
+  function renderResume() {
+    const h = loadHist();
+    const card = $('resumeCard');
+    if (!h.length) { card.hidden = true; return; }
+    card.hidden = false;
+    const last = h[0];
+    $('resumeBand').textContent = fmtScore(last.result.overall);
+
+    const days = Math.floor((Date.now() - new Date(last.date).getTime()) / 86400000);
+    const when = days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+    const gap = state.band - Number(last.result.overall);
+    $('resumeLine').innerHTML = `Your last answer was <b>Task ${last.task}</b>, ${esc(when)}.` +
+      (gap > 0 ? ` You are <b>${gap.toFixed(1)}</b> from your target of ${fmtBand(state.band)}.`
+               : ' You are at or above your target.');
+
+    // weakest criterion across everything saved
+    const sums = { c1: 0, c2: 0, c3: 0, c4: 0 }; let n = 0;
+    h.forEach((a) => { const sc = a.result.scores || {}; if (sc.c1 != null) { n++; ['c1','c2','c3','c4'].forEach((k) => { sums[k] += Number(sc[k]) || 0; }); } });
+    if (n) {
+      const avgs = Object.keys(sums).map((k) => ({ k, v: sums[k] / n })).sort((a, b) => a.v - b.v);
+      $('resumeWeak').textContent = `Weakest so far: ${CRIT_NAMES[avgs[0].k]} (${avgs[0].v.toFixed(1)} average over ${n} answer${n > 1 ? 's' : ''}).`;
+    } else $('resumeWeak').textContent = '';
+  }
+
   /* ───────── drills ───────── */
   function renderDrillGrid(el) {
     if (!el || !window.Drills) return;
@@ -324,7 +366,6 @@
   });
 
   /* ───────── progress ───────── */
-  const CRIT_NAMES = { c1: 'Task Achievement / Response', c2: 'Coherence & Cohesion', c3: 'Lexical Resource', c4: 'Grammar' };
   const ERROR_TYPES = [
     ['Articles (a / an / the)', /\barticle|\ba\/an|\bthe\b.*(missing|omitt)/i],
     ['Verb tense and form', /\btense|verb form|subject-verb|agreement|past simple|present perfect/i],
@@ -400,4 +441,5 @@
   /* ───────── init ───────── */
   $('demoNote').hidden = !AI.isDemo();
   renderDrillGrid($('drillGridHome'));
+  renderResume();
 })();

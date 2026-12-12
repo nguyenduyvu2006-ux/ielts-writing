@@ -298,44 +298,198 @@
     draw();
   }
 
-  /* ───────── 3. BAND QUIZ ───────── */
-  function mountQuiz(el) {
-    let pool = [];
-    let item = null;
+  /* ───────── 3. CHECK THE FIGURES ─────────
+     The app knows the real data, so it can write claims about the chart and
+     quietly corrupt some of them. Reading the chart is the only way through. */
+  function makeFigureTask() {
+    for (let i = 0; i < 60; i++) {
+      const t = generateTask1(pick(['line', 'bar', 'table']));
+      const d = t.data;
+      if (!d || !d.series || d.series.length < 2 || d.cats.length < 2) continue;
+      return t;
+    }
+    return generateTask1('line');
+  }
 
-    const next = () => {
-      if (!pool.length) pool = QUIZ_BANK.slice().sort(() => Math.random() - 0.5);
-      item = pool.pop();
-      const flip = Math.random() < 0.5;
-      const opts = flip ? [item.worse, item.better] : [item.better, item.worse];
-      const betterIndex = flip ? 1 : 0;
+  function buildClaims(t) {
+    const d = t.data;
+    const fmt = (v) => fmtUnit(v, d.unit);
+    const yearAxis = d.cats.every((c) => /^\d{4}$/.test(String(c)));
+    const claims = [];
+    const used = new Set();
+
+    const at = (si, ci) => d.series[si].values[ci];
+    const name = (si) => d.series[si].name;
+    const cat = (ci) => d.cats[ci];
+    const where = (ci) => (yearAxis ? `in ${cat(ci)}` : `for ${cat(ci)}`);
+
+    // value claim
+    const valueClaim = () => {
+      const si = Math.floor(Math.random() * d.series.length);
+      const ci = Math.floor(Math.random() * d.cats.length);
+      const key = `v${si}.${ci}`;
+      if (used.has(key)) return null;
+      used.add(key);
+      const real = at(si, ci);
+      const lie = Math.random() < 0.5;
+      // shift enough to be visible on the chart, but still plausible
+      let shown = real;
+      if (lie) {
+        const others = d.series.map((s) => s.values[ci]).filter((v) => Math.abs(v - real) > Math.max(1, real * 0.15));
+        shown = others.length && Math.random() < 0.5
+          ? pick(others)
+          : Math.round((real * (Math.random() < 0.5 ? 1.35 : 0.65)) * 10) / 10;
+        if (shown === real) shown = Math.round(real * 1.4 * 10) / 10;
+      }
+      return {
+        text: `${yearAxis ? name(si) : cat(ci)} stood at ${fmt(shown)} ${yearAxis ? where(ci) : 'in ' + name(si)}.`,
+        ok: !lie,
+        truth: `The real figure is ${fmt(real)}.`,
+      };
+    };
+
+    // direction claim (only meaningful on a time axis)
+    const trendClaim = () => {
+      if (!yearAxis) return null;
+      const si = Math.floor(Math.random() * d.series.length);
+      const key = `t${si}`;
+      if (used.has(key)) return null;
+      used.add(key);
+      const a = at(si, 0), b = at(si, d.cats.length - 1);
+      const span = Math.max(...d.series.flatMap((x) => x.values)) - Math.min(...d.series.flatMap((x) => x.values)) || 1;
+      if (Math.abs(b - a) < 0.12 * span) return null;      // too flat to call
+      const reallyUp = b > a;
+      const lie = Math.random() < 0.5;
+      const said = lie ? !reallyUp : reallyUp;
+      return {
+        text: `${name(si)} ${said ? 'rose' : 'fell'} between ${cat(0)} and ${cat(d.cats.length - 1)}.`,
+        ok: !lie,
+        truth: `It went from ${fmt(a)} to ${fmt(b)}, so it ${reallyUp ? 'rose' : 'fell'}.`,
+      };
+    };
+
+    // highest-in-a-column claim
+    const topClaim = () => {
+      const ci = Math.floor(Math.random() * d.cats.length);
+      const key = `h${ci}`;
+      if (used.has(key)) return null;
+      used.add(key);
+      const vals = d.series.map((s, si) => ({ si, v: s.values[ci] }));
+      vals.sort((a, b) => b.v - a.v);
+      if (vals.length < 2 || vals[0].v === vals[1].v) return null;
+      const lie = Math.random() < 0.5;
+      const chosen = lie ? pick(vals.slice(1)) : vals[0];
+      return {
+        text: `${yearAxis ? name(chosen.si) : cat(ci)} had the highest figure ${yearAxis ? where(ci) : 'in ' + name(chosen.si)}.`,
+        ok: !lie,
+        truth: `${name(vals[0].si)} was highest, at ${fmt(vals[0].v)}.`,  // always the series that won the comparison
+      };
+    };
+
+    // comparison claim
+    const compareClaim = () => {
+      if (d.series.length < 2) return null;
+      const ci = Math.floor(Math.random() * d.cats.length);
+      const idx = d.series.map((_, i) => i).sort(() => Math.random() - 0.5).slice(0, 2);
+      const [x, y] = idx;
+      const key = `c${ci}.${Math.min(x, y)}.${Math.max(x, y)}`;
+      if (used.has(key)) return null;
+      used.add(key);
+      const vx = at(x, ci), vy = at(y, ci);
+      if (vx === vy) return null;
+      const lie = Math.random() < 0.5;
+      const reallyBigger = vx > vy;
+      const said = lie ? !reallyBigger : reallyBigger;
+      return {
+        text: `${name(x)} was ${said ? 'higher' : 'lower'} than ${name(y)} ${where(ci)}.`,
+        ok: !lie,
+        truth: `${name(x)} was ${fmt(vx)} and ${name(y)} was ${fmt(vy)}.`,
+      };
+    };
+
+    const makers = [valueClaim, trendClaim, topClaim, compareClaim];
+    let guard = 0;
+    while (claims.length < 5 && guard++ < 80) {
+      const c = pick(makers)();
+      if (c) claims.push(c);
+    }
+    // make sure it is never all-true or all-false
+    if (claims.every((c) => c.ok) || claims.every((c) => !c.ok)) return null;
+    return claims.sort(() => Math.random() - 0.5);
+  }
+
+  function mountFigures(el) {
+    let task, claims;
+
+    const fresh = () => {
+      for (let i = 0; i < 25; i++) {
+        task = makeFigureTask();
+        claims = buildClaims(task);
+        if (claims && claims.length === 5) return true;
+      }
+      return false;
+    };
+
+    const draw = () => {
+      if (!fresh()) { el.innerHTML = '<p class="muted">Could not build a chart — try again.</p>'; return; }
       el.innerHTML = `
-        <div class="drill-head"><span class="drill-kind">${esc(item.focus)}</span></div>
-        <p class="drill-label">Which sentence is the higher band?</p>
-        <div class="quiz-opts">
-          ${opts.map((o, i) => `<button class="quiz-opt" data-i="${i}"><span class="quiz-tag">${i === 0 ? 'A' : 'B'}</span><span>${esc(o)}</span></button>`).join('')}
+        <div class="drill-head">
+          <span class="drill-kind">Task 1 · checking figures</span>
+          <button class="btn btn-ghost" data-act="skip">${ico('refresh')}New chart</button>
         </div>
-        <div id="quizOut"></div>`;
-      el.querySelectorAll('.quiz-opt').forEach((b) =>
-        b.addEventListener('click', () => answer(Number(b.dataset.i), betterIndex)));
-    };
+        <p class="drill-label">Read the chart, then judge each statement. Some are wrong.</p>
+        <div class="paper figure-paper" id="figChart"></div>
+        <ul class="claims" id="figClaims"></ul>
+        <div id="figOut"></div>`;
 
-    const answer = (chosen, betterIndex) => {
-      const right = chosen === betterIndex;
-      el.querySelectorAll('.quiz-opt').forEach((b) => {
+      task.render(el.querySelector('#figChart'));
+
+      const list = el.querySelector('#figClaims');
+      const answered = new Array(claims.length).fill(null);
+
+      list.innerHTML = claims.map((c, i) => `
+        <li class="claim" data-i="${i}">
+          <p class="claim-text">${esc(c.text)}</p>
+          <div class="claim-btns">
+            <button class="btn btn-ghost claim-btn" data-i="${i}" data-v="1">True</button>
+            <button class="btn btn-ghost claim-btn" data-i="${i}" data-v="0">False</button>
+          </div>
+          <p class="claim-truth" hidden></p>
+        </li>`).join('');
+
+      list.addEventListener('click', (e) => {
+        const b = e.target.closest('.claim-btn');
+        if (!b) return;
         const i = Number(b.dataset.i);
-        b.disabled = true;
-        b.classList.add(i === betterIndex ? 'is-right' : 'is-wrong');
+        if (answered[i] !== null) return;
+        const said = b.dataset.v === '1';
+        const right = said === claims[i].ok;
+        answered[i] = right;
+        const li = list.querySelector(`.claim[data-i="${i}"]`);
+        li.classList.add(right ? 'is-right' : 'is-wrong');
+        li.querySelectorAll('.claim-btn').forEach((x) => { x.disabled = true; });
+        b.classList.add('chosen');
+        const truth = li.querySelector('.claim-truth');
+        truth.hidden = false;
+        truth.innerHTML = `${ico(right ? 'check' : 'alert')}<span>${esc(claims[i].ok ? 'This one is accurate. ' : 'This one is wrong. ')}${esc(claims[i].truth)}</span>`;
+
+        if (answered.every((a) => a !== null)) {
+          const got = answered.filter(Boolean).length;
+          el.querySelector('#figOut').innerHTML = `
+            <div class="drill-${got === claims.length ? 'win' : 'miss'}">${ico(got === claims.length ? 'check' : 'alert')}<div>
+              <b>${got} of ${claims.length} right.</b> ${got === claims.length
+                ? 'You read every figure correctly — that is exactly the check to run on your own Task 1 before you submit it.'
+                : 'Misreading a figure costs Task Achievement marks. Go back over the ones you missed.'}
+            </div></div>
+            <button class="btn btn-primary" data-act="skip">Another chart</button>`;
+        }
       });
-      el.querySelector('#quizOut').innerHTML = `
-        <div class="drill-${right ? 'win' : 'miss'}">${ico(right ? 'check' : 'alert')}<div><b>${right ? 'Correct.' : 'Not quite.'}</b> ${esc(item.why)}</div></div>
-        <button class="btn btn-primary" id="quizNext">Next</button>`;
-      const nb = el.querySelector('#quizNext');
-      nb.addEventListener('click', next);
-      nb.focus();
+
     };
 
-    next();
+    // one delegated listener, so redrawing never stacks handlers
+    el.addEventListener('click', (e) => { if (e.target.closest('[data-act="skip"]')) draw(); });
+    draw();
   }
 
   /* ───────── registry ───────── */
@@ -344,8 +498,8 @@
       desc: 'Counts, as you type, how much of the prompt you are still reusing.', cost: 'Free · AI check optional', mount: mountParaphrase },
     { id: 'data', name: 'Describe the data', icon: 'chart',
       desc: 'Two real figures from a chart. Six checks tick themselves as you type.', cost: 'Free', mount: mountData },
-    { id: 'quiz', name: 'Spot the band', icon: 'target',
-      desc: 'Two versions of one sentence — pick the better band and see why.', cost: 'Free', mount: mountQuiz },
+    { id: 'figures', name: 'Check the figures', icon: 'target',
+      desc: 'Five statements about a real chart. Some are wrong — find them.', cost: 'Free', mount: mountFigures },
   ];
 
   window.Drills = {
