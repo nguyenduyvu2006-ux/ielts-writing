@@ -109,6 +109,18 @@ const MODEL_SCHEMA = {
   additionalProperties: false,
 };
 
+const SENTENCE_SCHEMA = {
+  type: "object",
+  properties: {
+    accurate: { type: "boolean", description: "Are the figures and the direction of change reported correctly?" },
+    verdict: { type: "string", description: "One or two sentences judging the sentence, in English." },
+    issues: { type: "array", items: { type: "string" }, description: "0-3 concrete problems: a wrong figure, an unnatural phrase, a missing detail. Name the exact words." },
+    better: { type: "array", items: { type: "string" }, description: "1-2 stronger versions of the SAME sentence at the learner's target band." },
+  },
+  required: ["accurate", "verdict", "issues", "better"],
+  additionalProperties: false,
+};
+
 const PARAPHRASE_SCHEMA = {
   type: "object",
   properties: {
@@ -169,6 +181,19 @@ For a full Task 1 answer write 160-200 words; for a full Task 2 essay write 260-
 For Task 1, use the exact figures from the data provided. Then list the most useful phrases from the answer with a short meaning and one fresh example sentence.`;
       user = taskContext(body);
       schema = MODEL_SCHEMA;
+    } else if (action === "sentence") {
+      if (!body.attempt) throw new Error("Nothing to check");
+      system = `You are an IELTS Writing tutor checking ONE sentence that describes a change in data.
+The learner's target band is ${body.targetBand}.
+These are the real figures: ${body.subject} went from ${body.from} to ${body.to} (unit: ${body.unit}) between ${body.yearFrom} and ${body.yearTo}. Chart topic: ${body.topic}.
+Judge in this order:
+1. Accuracy. Are the figures right and is the direction of change right? A figure may be given as a number, in words, as a proportion ("almost a quarter", "one in five"), or implied ("doubled", "halved") - all of these are CORRECT and the proportion forms are BETTER English than bare numbers, so never mark them down. Only call it inaccurate if the value or the direction is actually wrong.
+2. Does it read like natural academic English? Flag awkward phrasing, wrong collocations, missing articles.
+3. Is anything important missing - a time reference, the unit?
+Reward variety: noun forms ("there was a steady rise"), proportions, and multiples are signs of a higher band. Do not insist on any single template.
+Write in plain English, addressing the learner as "you". Keep the stronger versions at roughly the target band - sentences they could realistically write.`;
+      user = `LEARNER'S SENTENCE:\n"""\n${body.attempt}\n"""`;
+      schema = SENTENCE_SCHEMA;
     } else if (action === "paraphrase") {
       if (!body.source || !body.attempt) throw new Error("Nothing to check");
       system = `You are an IELTS Writing tutor helping a Vietnamese learner practise paraphrasing the task statement.

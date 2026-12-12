@@ -1164,3 +1164,6 @@ textarea#essay:focus { outline: none; border-color: var(--accent); background: v
   .tile-desc { flex: 1 1 100%; font-size: 0.875rem; }
   .tile-meta { flex: 1 1 100%; }
 }
+.check-hint { display: block; font-style: normal; font-size: 0.8125rem; color: var(--muted-2); margin-top: 2px; }
+.checklist li { align-items: flex-start; }
+.checklist li .icon { margin-top: 3px; }

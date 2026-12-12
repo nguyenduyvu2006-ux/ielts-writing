@@ -198,9 +198,108 @@
     </div>`;
   }
 
+
+  /* ───────── reading quantities the way a human writes them ─────────
+     A learner who writes "almost a quarter" for 24% is writing BETTER
+     English than one who writes "24%". The checker must not punish that. */
+  const WORD_NUM = {
+    zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10,
+    eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17,
+    eighteen:18, nineteen:19, twenty:20, thirty:30, forty:40, fifty:50, sixty:60,
+    seventy:70, eighty:80, ninety:90, hundred:100,
+  };
+  // proportions, as a percentage — only meaningful when the unit is %
+  const FRACTION = {
+    'half':50, 'a half':50, 'one half':50,
+    'a third':33.3, 'one third':33.3, 'two thirds':66.7,
+    'a quarter':25, 'one quarter':25, 'three quarters':75, 'two quarters':50,
+    'a fifth':20, 'one fifth':20, 'two fifths':40, 'three fifths':60, 'four fifths':80,
+    'a sixth':16.7, 'an eighth':12.5, 'a tenth':10, 'three tenths':30, 'seven tenths':70,
+    'nine tenths':90, 'a twentieth':5,
+  };
+  const HEDGE = /(almost|nearly|around|about|approximately|roughly|just under|just below|slightly under|a little under|just over|just above|slightly over|a little over|close to|in the region of|in excess of|more than|over|under|some)\s*$/i;
+
+  function wordsToNumber(str) {
+    const parts = str.toLowerCase().replace(/-/g, ' ').split(/\s+/).filter(Boolean);
+    let total = 0, ok = false;
+    for (const w of parts) {
+      if (WORD_NUM[w] === undefined) return null;
+      ok = true;
+      total = w === 'hundred' ? Math.max(total, 1) * 100 : total + WORD_NUM[w];
+    }
+    return ok ? total : null;
+  }
+
+  /* Every quantity the sentence mentions, with whether it was hedged. */
+  function findQuantities(text, unit) {
+    const out = [];
+    const push = (value, hedged) => { if (value != null && !Number.isNaN(value)) out.push({ value, hedged }); };
+    const hedgedBefore = (i) => HEDGE.test(text.slice(Math.max(0, i - 22), i));
+
+    // digits
+    const re = /(\d[\d,]*(?:\.\d+)?)/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const v = Number(m[1].replace(/,/g, ''));
+      push(v, hedgedBefore(m.index));
+    }
+    // number words ("twenty-four", "fifty two"). Built from the table so a
+    // compound can never straddle an ordinary word and lose its first half.
+    const ONES = 'one|two|three|four|five|six|seven|eight|nine';
+    const TEENS = 'ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen';
+    const TENS = 'twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
+    const wre = new RegExp(`\\b(?:(?:${TENS})(?:[- ](?:${ONES}))?|${TEENS}|${ONES}|hundred)\\b`, 'gi');
+    while ((m = wre.exec(text))) {
+      const v = wordsToNumber(m[0]);
+      if (v !== null) push(v, hedgedBefore(m.index));
+    }
+    // proportions — a percentage of the whole, so only for % charts
+    if (unit === '%') {
+      for (const [phrase, val] of Object.entries(FRACTION)) {
+        const i = text.toLowerCase().indexOf(phrase);
+        if (i >= 0) push(val, true);                   // a fraction is inherently approximate
+      }
+      const inRe = /\b(one|two|three|four|1|2|3|4)\s+in\s+(?:every\s+)?(two|three|four|five|six|eight|ten|twenty|2|3|4|5|6|8|10|20)\b/gi;
+      while ((m = inRe.exec(text))) {
+        const num = wordsToNumber(m[1]) ?? Number(m[1]);
+        const den = wordsToNumber(m[2]) ?? Number(m[2]);
+        if (den) push((num / den) * 100, true);
+      }
+    }
+    return out;
+  }
+
+  /* Does the sentence report this figure — as a number, a word, a proportion,
+     or implicitly through "doubled" / "halved"? */
+  function reportsFigure(text, target, unit, opts = {}) {
+    const t = text.toLowerCase();
+    for (const q of findQuantities(t, unit)) {
+      const diff = Math.abs(q.value - target) / Math.max(Math.abs(target), 1);
+      if (diff < 0.001) return true;                   // exact
+      if (q.hedged && diff <= 0.18) return true;       // "almost a quarter" for 24%
+      if (!q.hedged && diff <= 0.05) return true;      // sensible rounding
+    }
+    // "doubled" / "halved" / "tripled" state the end figure in terms of the start
+    if (opts.from != null) {
+      const ratio = target / (opts.from || 1);
+      const near = (r) => Math.abs(ratio - r) / r <= 0.15;
+      if (/\bdoubl/i.test(t) && near(2)) return true;
+      if (/\btripl|threefold|three-fold/i.test(t) && near(3)) return true;
+      if (/\bquadrupl|fourfold|four-fold/i.test(t) && near(4)) return true;
+      if (/\bhalv|\bhalf\b/i.test(t) && near(0.5)) return true;
+    }
+    return false;
+  }
+
   /* ───────── 2. DATA SENTENCE ───────── */
-  const TREND_VERBS = ['rose','rise','risen','rising','increase','increased','increasing','grew','grow','grown','climbed','climb','fell','fall','fallen','falling','declined','decline','dropped','drop','decreased','decrease','sank','plunged','remained','stayed','stabilised','stabilized','levelled','leveled','fluctuated','peaked','recovered','soared','dipped','rocketed'];
-  const TREND_ADVERBS = ['sharply','steadily','gradually','dramatically','slightly','significantly','marginally','considerably','rapidly','steeply','moderately','substantially','slowly','noticeably','markedly'];
+  // Verbs AND the noun forms learners use ("there was a rise of…")
+  const TREND_WORDS = ['rose','rise','risen','rising','increase','increased','increasing','grew','grow','grown','growth','climbed','climb','climbing','fell','fall','fallen','falling','declin','dropp','drop','decreas','sank','sunk','plunge','remain','stayed','steady','stabilis','stabiliz','level','fluctuat','peak','recover','soar','dipp','dip','rocket','doubl','tripl','quadrupl','halv','surge','tumbl','slid','slipp','edged','inched','crept','plateau','stagnat','exceed','outstripp','overtook','overtaken','reached','hit','stood','held','expand','contract','shrank','shrunk','jump','leap','higher','lower','greater','smaller','larger','up from','down from','times higher','times lower'];
+  // Degree can come as an adverb ("rose steadily") or an adjective ("a steady rise")
+  const DEGREE_WORDS = ['sharp','steady','steadi','gradual','dramatic','slight','significant','marginal','considerabl','rapid','steep','moderate','substantial','slow','noticeabl','marked','modest','minimal','abrupt','sudden','consistent','progressiv','drastic','mild','barely','hardly','fractional','appreciabl','exponential','twofold','threefold','fourfold','doubl','tripl','halv','enormous','massiv','huge','tiny','small','large','twice','thrice'];
+
+  // Stems take \w* so the trailing word boundary still matches ("declin" + "e").
+  const RISE_RE = /\b(?:rose|rise[sn]?|rising|increas\w*|grew|grow\w*|climb\w*|soar\w*|surg\w*|rocket\w*|jump\w*|leap\w*|doubl\w*|tripl\w*|quadrupl\w*|expand\w*|higher|greater|larger|up)\b/i;
+  const FALL_RE = /\b(?:fell|fall\w*|declin\w*|drop\w*|decreas\w*|sank|sunk|plung\w*|tumbl\w*|slid\w*|slipp\w*|halv\w*|shrank|shrunk|shrink\w*|contract\w*|dipp\w*|dip|lower|smaller|down)\b/i;
 
   function makeDataTask() {
     for (let i = 0; i < 60; i++) {
@@ -249,6 +348,10 @@
         <label class="drill-label" for="dataInput">Write ONE sentence describing this change</label>
         <textarea id="dataInput" class="drill-input" rows="3" placeholder="The figure for… rose steadily from… to…"></textarea>
         <ul class="checklist" id="dataChecks"></ul>
+        <div class="drill-actions">
+          <button class="btn btn-secondary" data-act="ai">${ico('spark')}Ask AI to check</button>
+        </div>
+        <div id="dataAi"></div>
         <div id="dataOut"></div>`;
 
       const input = el.querySelector('#dataInput');
@@ -256,12 +359,29 @@
       const out = el.querySelector('#dataOut');
 
       const CHECKS = [
-        { label: `Has the first figure (${fmt(task.a)})`, test: (v) => new RegExp('(^|[^\\d.])' + task.a + '([^\\d]|$)').test(v) },
-        { label: `Has the last figure (${fmt(task.b)})`, test: (v) => new RegExp('(^|[^\\d.])' + task.b + '([^\\d]|$)').test(v) },
-        { label: 'Has a year', test: (v) => new RegExp('\\b(' + task.yearA + '|' + task.yearB + ')\\b').test(v) },
-        { label: 'Uses a trend verb', test: (v) => TREND_VERBS.some((w) => new RegExp('\\b' + w + '\\b', 'i').test(v)) },
-        { label: 'Has an adverb of degree (steadily, sharply…)', test: (v) => TREND_ADVERBS.some((w) => new RegExp('\\b' + w + '\\b', 'i').test(v)) },
-        { label: 'Stays within one sentence', test: (v) => (v.match(/[.!?](\s|$)/g) || []).length <= 1 },
+        { label: `Reports the ${task.yearA} figure`,
+          hint: `${fmt(task.a)} — a number, a word, or a proportion like “almost a quarter”`,
+          test: (v) => reportsFigure(v, task.a, task.unit) },
+        { label: `Reports the ${task.yearB} figure`,
+          hint: `${fmt(task.b)} — or imply it, e.g. “doubled”`,
+          test: (v) => reportsFigure(v, task.b, task.unit, { from: task.a }) },
+        { label: 'Names a year',
+          test: (v) => new RegExp('\\b(' + task.yearA + '|' + task.yearB + ')\\b').test(v) },
+        { label: 'Describes the change, the right way',
+          hint: `a verb or a noun — and the figure went ${task.up ? 'UP' : 'DOWN'}`,
+          test: (v) => {
+            if (!TREND_WORDS.some((w) => new RegExp('\\b' + w, 'i').test(v))) return false;
+            const up = RISE_RE.test(v), down = FALL_RE.test(v);
+            if (up && !down) return task.up;           // said it rose
+            if (down && !up) return !task.up;          // said it fell
+            return true;                               // both or neither: not ours to judge
+          } },
+        { label: 'Says how big the change was',
+          hint: 'steadily / sharply — or “a steady rise”, “doubled”, “over twice”',
+          test: (v) => DEGREE_WORDS.some((w) => new RegExp('\\b' + w, 'i').test(v))
+                    || /\b(?:\d+(?:\.\d+)?|two|three|four|five|ten)\s+times\b/i.test(v) },
+        { label: 'Stays within one sentence',
+          test: (v) => (v.match(/[.!?](\s|$)/g) || []).length <= 1 },
       ];
 
       const models = () => {
@@ -277,9 +397,9 @@
       let wasDone = false;
       const update = () => {
         const v = input.value.trim();
-        const states = CHECKS.map((c) => ({ label: c.label, ok: v ? c.test(v) : false }));
+        const states = CHECKS.map((c) => ({ label: c.label, hint: c.hint, ok: v ? c.test(v) : false }));
         list.innerHTML = states.map((c) =>
-          `<li class="${c.ok ? 'is-ok' : ''}">${ico(c.ok ? 'check' : 'x')}<span>${esc(c.label)}</span></li>`).join('');
+          `<li class="${c.ok ? 'is-ok' : ''}">${ico(c.ok ? 'check' : 'x')}<span>${esc(c.label)}${!c.ok && c.hint ? `<i class="check-hint">${esc(c.hint)}</i>` : ''}</span></li>`).join('');
         const done = states.every((c) => c.ok);
         if (done && !wasDone) {
           out.innerHTML = `<div class="drill-win">${ico('check')}<div><b>All six.</b> Other ways to say the same thing:</div></div>` + models();
@@ -293,6 +413,41 @@
       update();
       input.focus();
       el.querySelector('[data-act="skip"]').addEventListener('click', () => { task = makeDataTask(); draw(); });
+
+      el.querySelector('[data-act="ai"]').addEventListener('click', async (e) => {
+        const v = input.value.trim();
+        const out = el.querySelector('#dataAi');
+        if (v.split(/\s+/).filter(Boolean).length < 4) {
+          out.innerHTML = `<p class="error">${ico('alert')}Write a few more words first.</p>`;
+          return;
+        }
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        out.innerHTML = `<p class="muted drill-loading">Asking the AI…</p>`;
+        try {
+          const r = await AI.call({
+            action: 'sentence',
+            targetBand: band(),
+            subject: task.subject,
+            unit: task.unit,
+            from: task.a, to: task.b,
+            yearFrom: task.yearA, yearTo: task.yearB,
+            topic: task.topic,
+            attempt: v,
+          });
+          out.innerHTML = `<div class="drill-result">
+            <div class="verdict ${r.accurate ? 'is-good' : 'is-bad'}">${ico(r.accurate ? 'check' : 'alert')}<span>${esc(r.verdict)}</span></div>
+            ${(r.issues || []).length ? `<ul class="drill-issues">${r.issues.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}
+            ${(r.better || []).length ? `<div class="g-label">Stronger ways to say it</div>${r.better.map((b) => `<blockquote class="g-ex">${esc(b)}</blockquote>`).join('')}` : ''}
+          </div>`;
+        } catch (err) {
+          const stale = /unknown action/i.test(err.message);
+          out.innerHTML = `<p class="error">${ico('alert')}${esc(stale
+            ? 'The AI check needs the updated ielts-ai function deployed in Supabase. The checklist above still works without it.'
+            : err.message)}</p>`;
+        }
+        btn.disabled = false;
+      });
     };
 
     draw();
@@ -497,7 +652,7 @@
     { id: 'paraphrase', name: 'Rewrite the prompt', icon: 'pen',
       desc: 'Counts, as you type, how much of the prompt you are still reusing.', cost: 'Free · AI check optional', mount: mountParaphrase },
     { id: 'data', name: 'Describe the data', icon: 'chart',
-      desc: 'Two real figures from a chart. Six checks tick themselves as you type.', cost: 'Free', mount: mountData },
+      desc: 'Two real figures from a chart. The checks tick themselves as you type.', cost: 'Free · AI check optional', mount: mountData },
     { id: 'figures', name: 'Check the figures', icon: 'target',
       desc: 'Five statements about a real chart. Some are wrong — find them.', cost: 'Free', mount: mountFigures },
   ];
