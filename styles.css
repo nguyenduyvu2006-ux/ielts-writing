@@ -1097,6 +1097,28 @@ textarea#essay:focus { outline: none; border-color: var(--accent); background: v
 .resumebar-text i { font-style: normal; font-size: 0.8125rem; color: var(--muted); margin-top: 1px; }
 .resumebar-go { color: var(--muted-2); font-size: 1.15rem; flex: none; }
 
+.homelink {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: fit-content;
+  margin: 18px auto 0;
+  padding: 10px 16px;
+  border-radius: var(--r-pill);
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-decoration: none;
+  min-height: var(--tap);
+  transition: color var(--t-ui) var(--ease-out), background-color var(--t-ui) var(--ease-out);
+}
+.homelink .icon { flex: none; }
+.homelink-go { font-size: 1.05rem; }
+.homelink:active { background: var(--glass-state); }
+@media (hover: hover) and (pointer: fine) {
+  .homelink:hover { color: var(--text); background: var(--glass-state); }
+}
+
 .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 20px 0 8px; }
 .tile {
   display: flex;
