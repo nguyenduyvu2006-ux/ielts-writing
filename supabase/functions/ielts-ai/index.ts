@@ -109,6 +109,20 @@ const MODEL_SCHEMA = {
   additionalProperties: false,
 };
 
+const PARAPHRASE_SCHEMA = {
+  type: "object",
+  properties: {
+    meaning_kept: { type: "boolean", description: "Does the attempt still say what the source said, with nothing added or lost?" },
+    verdict: { type: "string", description: "One or two sentences judging the paraphrase, in English." },
+    issues: { type: "array", items: { type: "string" }, description: "0-3 concrete problems, each naming the exact word or phrase." },
+    techniques_used: { type: "array", items: { type: "string" }, description: "Paraphrase techniques the learner actually used." },
+    techniques_missing: { type: "array", items: { type: "string" }, description: "1-3 techniques they could still use." },
+    models: { type: "array", items: { type: "string" }, description: "Exactly 2 model paraphrases at the learner's target band." },
+  },
+  required: ["meaning_kept", "verdict", "issues", "techniques_used", "techniques_missing", "models"],
+  additionalProperties: false,
+};
+
 function taskContext(b: Record<string, unknown>) {
   const lines = [
     `Task: IELTS Academic Writing Task ${b.task}`,
@@ -155,6 +169,19 @@ For a full Task 1 answer write 160-200 words; for a full Task 2 essay write 260-
 For Task 1, use the exact figures from the data provided. Then list the most useful phrases from the answer with a short meaning and one fresh example sentence.`;
       user = taskContext(body);
       schema = MODEL_SCHEMA;
+    } else if (action === "paraphrase") {
+      if (!body.source || !body.attempt) throw new Error("Nothing to check");
+      system = `You are an IELTS Writing tutor helping a Vietnamese learner practise paraphrasing the task statement.
+The learner's target band is ${body.targetBand}.
+Judge ONLY the paraphrase, not a whole essay. Check, in this order:
+1. Meaning - does it still say exactly what the source said? Nothing invented, nothing dropped. This matters more than vocabulary.
+2. Copying - content words carried over unchanged. Numbers, years and proper nouns (country, company, place names) CANNOT be paraphrased, so never count those as copying.
+3. Grammar and naturalness.
+Write everything in plain English, addressing the learner as "you". Name techniques simply, for example "synonyms", "word-form change", "active to passive", "clause reordering", "noun phrase".
+Pitch the two model paraphrases at roughly the target band - natural sentences the learner could realistically write, not band-9 showpieces.
+Be encouraging but honest: if the meaning changed, say so plainly.`;
+      user = `SOURCE SENTENCE:\n"""\n${body.source}\n"""\n\nLEARNER'S PARAPHRASE:\n"""\n${body.attempt}\n"""`;
+      schema = PARAPHRASE_SCHEMA;
     } else {
       throw new Error("Unknown action");
     }

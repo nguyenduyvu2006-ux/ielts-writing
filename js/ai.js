@@ -26,6 +26,16 @@
   async function demo(p) {
     await sleep(1200);
     const tb = Number(p.targetBand) || 6.5;
+    if (p.action === 'paraphrase') {
+      return {
+        meaning_kept: true,
+        verdict: 'DEMO — the AI is not connected yet. Once it is, this line says whether your sentence kept the meaning, and what to fix.',
+        issues: ['Demo: grammar was not checked.'],
+        techniques_used: ['synonyms'],
+        techniques_missing: ['word-form change', 'clause reordering'],
+        models: ['The chart illustrates how much rice five countries sold abroad.'],
+      };
+    }
     if (p.action === 'grade') {
       const words = (p.essay || '').trim().split(/\s+/).filter(Boolean);
       const first = words.slice(0, 8).join(' ');

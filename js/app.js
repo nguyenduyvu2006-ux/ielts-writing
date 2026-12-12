@@ -31,7 +31,8 @@
   function go(view) {
     document.querySelectorAll('.view').forEach((v) => (v.hidden = v.id !== 'view-' + view));
     window.scrollTo(0, 0);
-    if (view === 'history') renderHistory();
+    if (view === 'history') { renderHistory(); renderProgress(); }
+    if (view === 'drills') renderDrillGrid($('drillGrid'));
   }
   document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); go(b.dataset.go); }));
 
@@ -294,6 +295,109 @@
   });
   $('clearHistory').addEventListener('click', () => { if (confirm('Delete all saved attempts?')) { localStorage.removeItem(LS_HIST); renderHistory(); } });
 
+  /* ───────── drills ───────── */
+  function renderDrillGrid(el) {
+    if (!el || !window.Drills) return;
+    el.innerHTML = Drills.list().map((d) => `
+      <button class="drill-card" data-drill="${d.id}">
+        <span class="drill-card-ico">${ico(d.icon)}</span>
+        <span class="drill-card-name">${esc(d.name)}</span>
+        <span class="drill-card-desc">${esc(d.desc)}</span>
+        <span class="drill-card-cost">${esc(d.cost)}</span>
+      </button>`).join('');
+  }
+
+  function openDrill(id) {
+    const stage = $('drillStage');
+    stage.hidden = false;
+    Drills.mount(id, stage);
+    document.querySelectorAll('#drillGrid .drill-card').forEach((c) =>
+      c.classList.toggle('active', c.dataset.drill === id));
+    stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  document.addEventListener('click', (e) => {
+    const card = e.target.closest('.drill-card');
+    if (!card) return;
+    if (card.closest('#drillGridHome')) { go('drills'); }
+    openDrill(card.dataset.drill);
+  });
+
+  /* ───────── progress ───────── */
+  const CRIT_NAMES = { c1: 'Task Achievement / Response', c2: 'Coherence & Cohesion', c3: 'Lexical Resource', c4: 'Grammar' };
+  const ERROR_TYPES = [
+    ['Articles (a / an / the)', /\barticle|\ba\/an|\bthe\b.*(missing|omitt)/i],
+    ['Verb tense and form', /\btense|verb form|subject-verb|agreement|past simple|present perfect/i],
+    ['Singular / plural', /\bplural|singular|countable/i],
+    ['Word choice and collocation', /\bcollocation|word choice|wrong word|imprecise|vocabulary|lexical/i],
+    ['Repeated words', /\brepetit|repeated|overus/i],
+    ['Linking words', /\blinking|linker|cohesi|connective|transition/i],
+    ['Missing or weak overview', /\boverview/i],
+    ['Informal language', /\binformal|colloquial|spoken|contraction/i],
+    ['Idea development', /\bdevelop|support|example|explain|vague|general/i],
+    ['Sentence structure', /\bsentence structure|complex sentence|run-on|fragment|clause/i],
+  ];
+
+  function renderProgress() {
+    const h = loadHist().slice().reverse();      // oldest first
+    const card = $('progressCard');
+    if (h.length < 1) { card.hidden = true; return; }
+    card.hidden = false;
+
+    const bands = h.map((a) => Number(a.result.overall)).filter((n) => !Number.isNaN(n));
+    const best = Math.max(...bands);
+    const latest = bands[bands.length - 1];
+    const first = bands[0];
+    const delta = bands.length > 1 ? latest - first : 0;
+
+    // weakest criterion, averaged
+    const sums = { c1: 0, c2: 0, c3: 0, c4: 0 }; let n = 0;
+    h.forEach((a) => { const s = a.result.scores || {}; if (s.c1 != null) { n++; ['c1','c2','c3','c4'].forEach((k) => { sums[k] += Number(s[k]) || 0; }); } });
+    let weakest = null;
+    if (n) {
+      const avgs = Object.keys(sums).map((k) => ({ k, v: sums[k] / n }));
+      avgs.sort((a, b) => a.v - b.v);
+      weakest = avgs[0];
+    }
+
+    // recurring issue types
+    const counts = new Map();
+    h.forEach((a) => (a.result.improvements || []).forEach((i) => {
+      const text = `${i.issue} ${i.fix}`;
+      ERROR_TYPES.forEach(([name, re]) => { if (re.test(text)) counts.set(name, (counts.get(name) || 0) + 1); });
+    }));
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
+
+    $('progressBody').innerHTML = `
+      <div class="prog-row">
+        <div class="prog-stat"><b>${fmtScore(latest)}</b><i>latest</i></div>
+        <div class="prog-stat"><b>${fmtScore(best)}</b><i>best</i></div>
+        <div class="prog-stat"><b>${h.length}</b><i>answers written</i></div>
+        ${bands.length > 1 ? `<div class="prog-stat"><b class="${delta > 0 ? 'is-up' : delta < 0 ? 'is-down' : ''}">${delta > 0 ? '+' : ''}${delta.toFixed(1)}</b><i>since your first</i></div>` : ''}
+      </div>
+      ${bands.length > 1 ? sparkline(bands) : ''}
+      ${weakest ? `<p class="prog-note">${ico('target')}<span>Your weakest criterion is <b>${esc(CRIT_NAMES[weakest.k])}</b>, averaging ${weakest.v.toFixed(1)}. Working on this will raise your overall band fastest.</span></p>` : ''}
+      ${top.length ? `<div class="g-label" style="margin-top:14px">Most frequent issues</div>
+        <ul class="prog-errors">${top.map(([name, c]) => `<li><span>${esc(name)}</span><b>${c} times</b></li>`).join('')}</ul>` : ''}`;
+  }
+
+  function sparkline(vals) {
+    const w = 100, hgt = 28, pad = 2;
+    const min = Math.min(...vals), max = Math.max(...vals);
+    const span = max - min || 1;
+    const pts = vals.map((v, i) => {
+      const x = vals.length === 1 ? w / 2 : pad + (i / (vals.length - 1)) * (w - pad * 2);
+      const y = hgt - pad - ((v - min) / span) * (hgt - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const last = pts[pts.length - 1].split(',');
+    return `<svg class="spark" viewBox="0 0 ${w} ${hgt}" preserveAspectRatio="none" aria-label="Band over time">
+      <polyline points="${pts.join(' ')}" />
+      <circle cx="${last[0]}" cy="${last[1]}" r="2.2" />
+    </svg>`;
+  }
+
   /* ───────── init ───────── */
   $('demoNote').hidden = !AI.isDemo();
+  renderDrillGrid($('drillGridHome'));
 })();
