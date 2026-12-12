@@ -22,9 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Pinned, not "latest": resolving "latest" asks the GitHub API and gets
+      # rate-limited on shared runners, which fails the whole job.
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.6.0
 
       - name: Deploy ielts-ai
         env:
