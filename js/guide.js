@@ -6,6 +6,7 @@
  */
 (function () {
   const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const ico = (n) => `<svg class="icon" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const isYear = (s) => /^\d{4}$/.test(String(s));
   const lc = (s) => String(s).charAt(0).toLowerCase() + String(s).slice(1);
   const list = (arr) => arr.length <= 1 ? arr.join('') : arr.slice(0, -1).join(', ') + ' and ' + arr[arr.length - 1];
@@ -527,11 +528,11 @@
       return '<p class="muted">Guide unavailable for this task.</p>';
     }
     const high = band >= 6.5;
-    let h = `<h3 class="g-head">📘 How to write the ${esc(heading)}</h3>`;
+    let h = `<h3 class="g-head">${ico('doc')}How to write the ${esc(heading)}</h3>`;
     h += `<div class="g-block"><div class="g-label">What it is</div><p>${g.what}</p></div>`;
     h += `<div class="g-block"><div class="g-label">Recipe</div><ol>${g.recipe.map((r) => `<li>${r}</li>`).join('')}</ol></div>`;
     if (dyn) {
-      h += `<div class="g-dyn"><div class="g-label">📊 ${esc(dyn.title)}</div>`;
+      h += `<div class="g-dyn"><div class="g-label">${ico('chart')}${esc(dyn.title)}</div>`;
       if (dyn.facts) h += `<ul>${dyn.facts.map((f) => `<li>${f}</li>`).join('')}</ul>`;
       if (dyn.table) h += `<table class="g-table"><thead><tr><th>${task === 2 ? 'The question says' : 'The question says'}</th><th>You can write</th></tr></thead><tbody>${dyn.table.filter((r, i) => !(task === 2 && i === 0)).map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}</tbody></table>`;
       if (dyn.plan) h += `<div class="g-label" style="margin-top:10px">Plan</div><ul>${dyn.plan.map((p) => `<li>${p}</li>`).join('')}</ul>`;
@@ -542,7 +543,7 @@
     h += `<div class="g-block"><div class="g-label">Sentence starters</div><ul class="g-starters">${g.starters.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>`;
     if (high && g.high && g.high.length) h += `<div class="g-label" style="margin-top:8px">Stronger (Band 7+)</div><ul class="g-starters">${g.high.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>`;
     h += '</div>';
-    h += `<div class="g-block"><div class="g-label">Don't</div><ul class="g-dont">${g.dont.map((d) => `<li>❌ ${d}</li>`).join('')}</ul></div>`;
+    h += `<div class="g-block"><div class="g-label">Don't</div><ul class="g-dont">${g.dont.map((d) => `<li>${ico('x')}<span>${d}</span></li>`).join('')}</ul></div>`;
     return h;
   };
 })();

@@ -1,6 +1,7 @@
 /* IELTS Writing Lab — app logic */
 (function () {
   const $ = (id) => document.getElementById(id);
+  const ico = (n) => `<svg class="icon" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const LS_BAND = 'iwl_band';
   const LS_HIST = 'iwl_history';
   const LS_GUIDE = 'iwl_guide';
@@ -38,7 +39,11 @@
   function setBand(b) {
     state.band = b;
     localStorage.setItem(LS_BAND, b);
-    document.querySelectorAll('.band-btn').forEach((x) => x.classList.toggle('active', Number(x.dataset.band) === b));
+    document.querySelectorAll('.band-btn').forEach((x) => {
+      const on = Number(x.dataset.band) === b;
+      x.classList.toggle('active', on);
+      x.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
     $('bandChip').textContent = 'Target: ' + fmtBand(b);
     if (state.current) renderGuide();
   }
@@ -62,12 +67,13 @@
     sel.innerHTML = (task === 1 ? KINDS1 : KINDS2).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
     renderModePills();
     $('guidePanel').hidden = localStorage.getItem(LS_GUIDE) !== '1';
+    $('guideBtn').setAttribute('aria-expanded', $('guidePanel').hidden ? 'false' : 'true');
     newTask();
     go('practice');
   }
 
   function renderModePills() {
-    $('modePills').innerHTML = MODES[state.task].map(([v, l]) => `<button class="pill ${v === state.mode ? 'active' : ''}" data-mode="${v}">${l}</button>`).join('');
+    $('modePills').innerHTML = MODES[state.task].map(([v, l]) => `<button class="pill ${v === state.mode ? 'active' : ''}" data-mode="${v}" aria-pressed="${v === state.mode}">${l}</button>`).join('');
   }
   $('modePills').addEventListener('click', (e) => {
     const p = e.target.closest('.pill');
@@ -121,10 +127,11 @@
   $('guideBtn').addEventListener('click', () => {
     const open = $('guidePanel').hidden;
     $('guidePanel').hidden = !open;
+    $('guideBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
     localStorage.setItem(LS_GUIDE, open ? '1' : '0');
     if (open) { renderGuide(); $('guidePanel').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   });
-  $('guideClose').addEventListener('click', () => { $('guidePanel').hidden = true; localStorage.setItem(LS_GUIDE, '0'); });
+  $('guideClose').addEventListener('click', () => { $('guidePanel').hidden = true; $('guideBtn').setAttribute('aria-expanded', 'false'); localStorage.setItem(LS_GUIDE, '0'); });
 
   /* ───────── editor, timer, word count ───────── */
   const essay = $('essay');
@@ -203,7 +210,7 @@
     busy(false);
   });
   $('closeModel').addEventListener('click', () => ($('modelPanel').hidden = true));
-  function showErr(m) { const el = $('practiceError'); el.textContent = '⚠️ ' + m; el.hidden = false; }
+  function showErr(m) { const el = $('practiceError'); el.innerHTML = ico('alert') + esc(m); el.hidden = false; }
 
   /* ───────── results ───────── */
   function showResults() {
@@ -215,13 +222,13 @@
       + `<div class="score overall"><div class="v">${fmtScore(r.overall)}</div><div class="k">Overall · target ${fmtBand(state.band)}</div></div>`;
     $('resSummary').textContent = r.summary;
     const da = $('resData');
-    if (r.data_accuracy) { da.textContent = '📊 Data check: ' + r.data_accuracy; da.hidden = false; da.classList.toggle('bad', /wrong|incorrect|inaccura|error/i.test(r.data_accuracy)); } else da.hidden = true;
+    if (r.data_accuracy) { da.innerHTML = ico('chart') + '<span>Data check — ' + esc(r.data_accuracy) + '</span>'; da.hidden = false; da.classList.toggle('bad', /wrong|incorrect|inaccura|error/i.test(r.data_accuracy)); } else da.hidden = true;
     $('resStrengths').innerHTML = r.strengths.map((x) => `<li>${esc(x)}</li>`).join('');
     $('resImprovements').innerHTML = r.improvements.map((i) => `<div class="imp"><b>${esc(i.issue)}</b><div class="ex">"${esc(i.example)}"</div><div class="fx">→ ${esc(i.fix)}</div></div>`).join('');
     $('cmpOriginal').textContent = essay.value.trim();
     $('cmpRewrite').textContent = r.rewrite;
     $('resChanges').innerHTML = r.changes.map((c) => `<div class="chg"><span class="o">${esc(c.original)}</span> → <span class="n">${esc(c.improved)}</span><span class="w">${esc(c.why)}</span></div>`).join('');
-    $('resModel').innerHTML = '<button class="btn btn-secondary btn-big" id="loadModelBtn">📖 Load model answer</button>';
+    $('resModel').innerHTML = `<button class="btn btn-secondary btn-big" id="loadModelBtn">${ico('book')}Load model answer</button>`;
     if (state.model) renderModel($('resModel'), state.model);
     switchTab('feedback');
     go('results');
@@ -230,7 +237,11 @@
   const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
   function switchTab(name) {
-    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+    document.querySelectorAll('.tab').forEach((t) => {
+      const on = t.dataset.tab === name;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
     document.querySelectorAll('.tab-panel').forEach((p) => (p.hidden = p.dataset.panel !== name));
   }
   $('resTabs').addEventListener('click', (e) => { const t = e.target.closest('.tab'); if (t) switchTab(t.dataset.tab); });
