@@ -44,17 +44,40 @@
     return out;
   }
 
+  /* ───────── no repeats ─────────
+     Everything a drill hands out comes from a shuffled deck: nothing is seen
+     twice until the whole deck has been dealt. */
+  function deck(make) {
+    let cards = [];
+    return () => {
+      if (!cards.length) cards = make().slice().sort(() => Math.random() - 0.5);
+      return cards.pop();
+    };
+  }
+  const usedCharts = new Set();
+  function freshChart(kinds) {
+    const kind = pick(kinds);
+    return generateTask1(kind, (pool) => {
+      let left = pool.filter((x) => !usedCharts.has(x.id));
+      if (!left.length) { pool.forEach((x) => usedCharts.delete(x.id)); left = pool; }
+      const scn = pick(left);
+      usedCharts.add(scn.id);
+      return scn;
+    });
+  }
+
   /* ───────── 1. PARAPHRASE ───────── */
+  const FIGURE = { pie: 'pie charts', table: 'table', line: 'line graph', bar: 'bar chart', mixed: 'chart' };
   function paraphraseSources() {
     const t1 = TASK1_BANK.map((s) => ({
       kind: 'Task 1 · opening sentence',
-      text: `The ${s.type === 'pie' ? 'pie charts show' : s.type === 'table' ? 'table shows' : s.type === 'line' ? 'line graph shows' : 'bar chart shows'} the ${s.title.charAt(0).toLowerCase() + s.title.slice(1)}.`,
+      text: `The ${FIGURE[s.type] || 'chart'} ${s.type === 'pie' ? 'show' : 'shows'} the ${s.title.charAt(0).toLowerCase() + s.title.slice(1)}.`,
       model: s.para,
       type: s.type,
     }));
     const t2 = TASK2_BANK.map((q) => ({
       kind: 'Task 2 · essay question',
-      text: q.q.split(/(?<=\.)\s+/)[0],
+      text: q.s || q.q,
       model: q.para,
       type: 'essay',
     }));
@@ -79,8 +102,10 @@
     };
   }
 
+  const nextSource = deck(paraphraseSources);   // one deck for the whole visit, not one per opening
+
   function mountParaphrase(el) {
-    let source = pick(paraphraseSources());
+    let source = nextSource();
 
     const draw = () => {
       el.innerHTML = `
@@ -145,7 +170,7 @@
       input.focus();
 
       el.querySelector('[data-act="skip"]').addEventListener('click', () => {
-        source = pick(paraphraseSources());
+        source = nextSource();
         draw();
       });
 
@@ -153,11 +178,13 @@
         const verb = source.type === 'essay' ? '' : pick(['illustrates', 'compares', 'gives information about']);
         const model = source.type === 'essay'
           ? source.model
-          : `The ${source.type === 'pie' ? 'pie charts' : source.type === 'table' ? 'table' : source.type === 'line' ? 'line graph' : 'bar chart'} ${verb} ${source.model}.`;
+          : `The ${FIGURE[source.type] || 'chart'} ${source.type === 'pie' ? verb.replace(/s( |$)/, '$1') : verb} ${source.model}.`;
         el.querySelector('#paraOut').innerHTML = `
           <div class="drill-tip">${ico('book')}<div>
             <blockquote class="g-ex">${esc(model)}</blockquote>
-            <p class="muted">Three techniques at work here: change the verb (<i>shows → illustrates / compares</i>), change the word form (<i>spending → how much was spent</i>), and reorder the clauses.</p>
+            <p class="muted">${source.type === 'essay'
+              ? 'Techniques at work here: swap the reporting phrase (<i>some people believe → it is sometimes argued</i>), replace key nouns with synonyms, and change the grammar (active ↔ passive, noun ↔ verb).'
+              : 'Three techniques at work here: change the verb (<i>shows → illustrates / compares</i>), change the word form (<i>the number of → how many</i>), and reorder the clauses.'}</p>
           </div></div>`;
         e.currentTarget.disabled = true;
       });
@@ -303,7 +330,7 @@
 
   function makeDataTask() {
     for (let i = 0; i < 60; i++) {
-      const t = generateTask1(pick(['line', 'bar', 'table']));
+      const t = freshChart(['line', 'bar', 'table']);
       const d = t.data;
       if (!d || !d.series || !d.cats) continue;
       const years = d.cats.every((c) => /^\d{4}$/.test(String(c)));
@@ -494,12 +521,12 @@
      quietly corrupt some of them. Reading the chart is the only way through. */
   function makeFigureTask() {
     for (let i = 0; i < 60; i++) {
-      const t = generateTask1(pick(['line', 'bar', 'table']));
+      const t = freshChart(['line', 'bar', 'table']);
       const d = t.data;
       if (!d || !d.series || d.series.length < 2 || d.cats.length < 2) continue;
       return t;
     }
-    return generateTask1('line');
+    return freshChart(['line']);
   }
 
   function buildClaims(t) {
@@ -679,7 +706,9 @@
     };
 
     // one delegated listener, so redrawing never stacks handlers
-    el.addEventListener('click', (e) => { if (e.target.closest('[data-act="skip"]')) draw(); });
+    // A property, not addEventListener: the stage element outlives this drill,
+    // and a listener left on it would hijack the "Another" button of the others.
+    el.onclick = (e) => { if (e.target.closest('[data-act="skip"]')) draw(); };
     draw();
   }
 
@@ -698,6 +727,7 @@
     mount(id, el) {
       const d = DRILLS.find((x) => x.id === id);
       if (!d) return null;
+      el.onclick = null;            // nothing from the previous drill stays attached
       d.mount(el);
       return d;
     },

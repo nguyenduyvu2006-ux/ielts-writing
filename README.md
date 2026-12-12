@@ -2,8 +2,9 @@
 
 Practice IELTS Academic Writing Task 1 and Task 2 with AI feedback pitched at **your** target band.
 
-- **Task 1:** a fresh chart every time (line, bar, pie, table, bar+line), plus 6 process diagrams and 6 maps.
-- **Task 2:** 38 real-style essay questions across 5 question types.
+- **Task 1:** 126 questions — 100 chart scenarios (line, bar, pie, table, bar + line) drawn with fresh numbers every time, 14 process diagrams and 12 maps.
+- **Task 2:** 150 exam-style essay questions, 30 for each of the 5 question types.
+- **No repeats:** the app remembers which questions have been shown on this device; a question only comes back after every other one in its set has been seen.
 - **Modes:** full timed answer, or drill one section only (introduction / overview / body / conclusion).
 - **AI (Claude):** band scores for all 4 criteria, data-accuracy check, prioritised fixes, a rewrite at your target band, and a model answer + vocabulary one step above your level.
 - **Target band selector:** 5.5 → 8.0+. A Band 6 learner gets a Band 6.5–7 model, not a Band 9 essay.

@@ -206,12 +206,40 @@
   const strength = (it, range) => { const r = Math.abs(it.ch) / (it.rng || range); return r > 0.5 ? 'dramatically' : r > 0.25 ? 'significantly' : r > 0.1 ? 'steadily' : 'slightly'; };
   const trend = (it, range) => it.dir === 'stable' ? 'remained fairly stable' : dirVerb(it) + ' ' + strength(it, range);
 
-  /* ── dynamic sections per family ── */
+  /* Chart labels are capitalised ("Reading", "Under 30"), but in running text
+     only names of places and brands keep the capital: "…while reading had the
+     lowest figure". The scenario's `ent` says which kind of name it has. */
+  const PROPER_ENT = /^(countries|cities|islands|ports|parks|airports|platforms|markets|retailers|regions)$/;
+  const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function sentenceCase(text, names) {
+    if (!text || !names.length) return text;
+    const re = new RegExp('(^|[^A-Za-z])(' + names.map(reEsc).join('|') + ')(?![A-Za-z])', 'g');
+    return text.replace(re, (m, pre, name, off, str) => {
+      const before = str.slice(0, off + pre.length);
+      const starts = /(^|[.!?:]\s+|<\/b>\s*|>\s*)$/.test(before);
+      return starts ? m : pre + lc(name);
+    });
+  }
   function dataSection(t, part, band) {
+    const res = dataSectionRaw(t, part, band);
+    if (!res || t.type === 'mixed' || PROPER_ENT.test(t.scn.ent || '')) return res;
+    const d = t.data;
+    const names = (t.type === 'line' ? d.series.map((x) => x.name) : d.cats)
+      .map(String).filter((n) => /^[A-Z][a-z]/.test(n)).sort((a, b) => b.length - a.length);
+    // plural labels take a plural verb: "children were the lowest", not "children was"
+    const plurals = names.filter((n) => !/^(mathematics|physics|electronics|business|fitness|news)$/i.test(n) && (/(children|people)\b/i.test(n) || (/s$/.test(n) && !/ss$/.test(n))));
+    const agree = (x) => plurals.length ? x.replace(new RegExp('\\b(' + plurals.map(reEsc).join('|') + ') was\\b', 'gi'), '$1 were') : x;
+    const tidy = (x) => agree(sentenceCase(x, names));
+    if (res.example) res.example = tidy(res.example);
+    if (res.plan) res.plan = res.plan.map(tidy);
+    return res;
+  }
+
+  function dataSectionRaw(t, part, band) {
     const e = entities(t);
     const scn = t.scn;
     const ent = scn.ent || 'categories';
-    if (e.axis === 'pie') return pieSection(t, e, part);
+    if (e.axis === 'pie') return isYear(e.labels[0]) ? pieSection(t, e, part) : groupSection(t, { ...e, axis: 'group' }, part);
     if (e.axis === 'group') return groupSection(t, e, part);
     const f = timeFacts(e);
     const allVals = e.items.flatMap((i) => i.values);
@@ -237,7 +265,7 @@
       let ex;
       if (e.mixed) {
         const [b, l] = f.items;
-        ex = `Overall, ${lc(b.name)} ${trend(b, range)} between ${f.first} and ${f.last}, while ${lc(l.name)} ${trend(l, range)} over the same period.${b.peak ? ` The figure for ${lc(b.name)} peaked in ${b.peak}.` : b.dip ? ` The figure for ${lc(b.name)} dipped to its lowest level in ${b.dip}.` : ''}`;
+        ex = `Overall, the ${lc(b.name)} ${trend(b, range)} between ${f.first} and ${f.last}, while the ${lc(l.name)} ${trend(l, range)} over the same period.${b.peak ? ` The ${lc(b.name)} peaked in ${b.peak}.` : b.dip ? ` The ${lc(b.name)} dipped to its lowest level in ${b.dip}.` : ''}`;
       } else {
         const s1 = f.throughout ? `Overall, ${f.throughout.name} recorded the highest figure throughout the period, while ${f.lowestThroughout ? f.lowestThroughout.name : f.lowestEnd.name} ${f.lowestThroughout ? 'remained the lowest' : 'was the lowest by ' + f.last}.` : `Overall, ${f.highestEnd.name} had the highest figure by ${f.last}, having overtaken ${f.highestStart.name}, while ${f.lowestEnd.name} was the lowest.`;
         let s2;
@@ -261,7 +289,7 @@
       let ex;
       if (e.mixed) {
         const [b, l] = f.items;
-        ex = `In ${f.first}, ${lc(b.name)} stood at ${u(b, b.s)}, and ${b.dir === 'stable' ? 'this figure changed little, ending at' : 'this ' + dirVerb(b) + ' to'} ${u(b, b.en)} by ${f.last}${b.peak ? `, having peaked at ${u(b, b.max)} in ${b.peak}` : ''}. Meanwhile, ${lc(l.name)} ${l.dir === 'stable' ? 'remained close to' : dirVerb(l) + ' from ' + u(l, l.s) + ' to'} ${u(l, l.en)} over the same period.`;
+        ex = `In ${f.first}, the ${lc(b.name)} stood at ${u(b, b.s)}, and ${b.dir === 'stable' ? 'this figure changed little, ending at' : 'this ' + dirVerb(b) + ' to'} ${u(b, b.en)} by ${f.last}${b.peak ? `, having peaked at ${u(b, b.max)} in ${b.peak}` : ''}. Meanwhile, the ${lc(l.name)} ${l.dir === 'stable' ? 'remained close to' : dirVerb(l) + ' from ' + u(l, l.s) + ' to'} ${u(l, l.en)} over the same period.`;
       } else {
         const atStart = f.items.slice().sort((a, b) => b.s - a.s);
         const top = atStart[0], bottom = atStart[atStart.length - 1];
@@ -373,40 +401,42 @@
     return { title: 'For this chart — words to swap', table: rows, exampleLabel: 'Your introduction could be', example };
   }
 
-  // "Beans fermented (5-7 days)" -> "beans are fermented"; "Roasted at 350°C" -> "it is roasted at 350°C"
-  const IRREG = ['grown', 'cut', 'sold', 'built', 'sent', 'made', 'laid', 'dug', 'put', 'spun', 'fed', 'set'];
-  const PREP = ['in', 'into', 'with', 'by', 'at', 'to', 'and', 'from', 'for', 'on', 'through', 'along', 'onto', 'under'];
-  const isPart = (w) => IRREG.includes(w.toLowerCase()) || (/ed$/.test(w) && w.length > 3);
-  function stepSentence(step, subj) {
-    const clean = step.replace(/\s*\([^)]*\)/g, '').trim();
-    const toks = clean.split(/\s+/);
-    let i = toks.findIndex((w, idx) => isPart(w) && !(idx === 0 && toks[1] && !PREP.includes(toks[1].toLowerCase()) && !/[,:]$/.test(w)));
-    if (i === 0) return `${subj} is ${lc(clean)}`;
-    if (i > 0) {
-      const subject = toks.slice(0, i).join(' ');
-      const plural = /s$/i.test(toks[i - 1]) && !/ss$/i.test(toks[i - 1]);
-      return `${lc(subject)} ${plural ? 'are' : 'is'} ${toks.slice(i).join(' ')}`;
-    }
-    return lc(clean);
+  /* Steps carry their own grammar (see diagrams.js): "Subject | participle" is
+     a passive step, "| participle" a passive step with no stated subject, and
+     anything else is an active sentence to be used as written. */
+  function pluralSubject(subject) {
+    if (/\band\b/i.test(subject)) return true;
+    const head = subject.split(/\s+(?:of|from|in|for)\s+/)[0];
+    const last = head.split(/\s+/).pop();
+    return /^(sheep|fish|people|cattle)$/i.test(last) || (/s$/i.test(last) && !/ss$/i.test(last));
+  }
+  function stepSentence(step, pronoun) {
+    const p = stepParts(step);
+    if (p.active) return lc(p.active);
+    if (!p.subject) return `${pronoun} ${pronoun === 'they' ? 'are' : 'is'} ${lc(p.action)}`;
+    return `the ${lc(p.subject)} ${pluralSubject(p.subject) ? 'are' : 'is'} ${lc(p.action)}`;
   }
 
   function processSection(t, part) {
     if (part === 'intro') return introSection(t);
     const scn = t.scn;
     const steps = scn.steps;
+    const labels = steps.map(stepLabel);
     const n = steps.length;
     const half = Math.ceil(n / 2);
-    const facts = [`<b>${n} stages</b> · starts with <b>${esc(steps[0])}</b> · ends with <b>${esc(steps[n - 1])}</b>`, scn.cycle ? '<b>Cycle</b> — the last stage leads back to the first' : '<b>Linear</b> — a clear beginning and end', `Possible split: stages 1–${half} and stages ${half + 1}–${n}`];
+    const facts = [`<b>${n} stages</b> · starts with <b>${esc(labels[0])}</b> · ends with <b>${esc(labels[n - 1])}</b>`, scn.cycle ? '<b>Cycle</b> — the last stage leads back to the first' : '<b>Linear</b> — a clear beginning and end', `Possible split: stages 1–${half} and stages ${half + 1}–${n}`];
     const seq = ['First,', 'Next,', 'After that,', 'Then', 'Following this,', 'Subsequently,', 'Once this is complete,', 'After this,', 'Finally,'];
-    const sentence = (i) => `${i === n - 1 ? 'Finally,' : i === 0 ? 'The process begins when' : seq[Math.min(i, seq.length - 2)]} ${stepSentence(steps[i], 'it')}.`;
-    const short = (st) => st.replace(/\s*\([^)]*\)/g, '').trim();
+    // a step with no stated subject carries on from the last thing named: "the olives are washed. Next, they are crushed"
+    const pronoun = (i) => { for (let k = i - 1; k >= 0; k--) { const p = stepParts(steps[k]); if (p.subject) return pluralSubject(p.subject) ? 'they' : 'it'; } return 'it'; };
+    const sentence = (i) => `${i === n - 1 ? 'Finally,' : i === 0 ? 'The process begins when' : seq[Math.min(i, seq.length - 2)]} ${stepSentence(steps[i], pronoun(i))}.`;
+    const short = (st) => stepLabel(st).replace(/\s*\([^)]*\)/g, '').trim();
     if (part === 'overview') {
       const ex = `Overall, the process consists of ${nw(n)} main stages, beginning when ${stepSentence(steps[0], 'the raw material')} and ending when ${stepSentence(steps[n - 1], 'the product')}. ${scn.cycle ? 'It is a cyclical process, as the final stage leads back to the beginning.' : `It is a linear process which can be broadly divided into two phases: stages 1–${half} (${lc(short(steps[0]))} → ${lc(short(steps[half - 1]))}) and stages ${half + 1}–${n} (${lc(short(steps[half]))} → ${lc(short(steps[n - 1]))}).`}`;
       return { title: 'For this diagram', facts, exampleLabel: 'Your overview could be', example: ex };
     }
     const body1 = steps.slice(0, half).map((_, i) => sentence(i)).join(' ');
     const body2 = steps.slice(half).map((_, i) => sentence(half + i)).join(' ');
-    const res = { title: 'For this diagram — the stages', facts: steps.map((s, i) => `<b>${i + 1}.</b> ${esc(s)}`), exampleLabel: part === 'full' ? 'Body 1 could be' : 'Your body paragraph could be', example: body1, note: 'These are skeleton sentences — add the details from the diagram (times, temperatures, places) and vary the linking words.' };
+    const res = { title: 'For this diagram — the stages', facts: labels.map((s, i) => `<b>${i + 1}.</b> ${esc(s)}`), exampleLabel: part === 'full' ? 'Body 1 could be' : 'Your body paragraph could be', example: body1, note: 'These are skeleton sentences — add the details from the diagram (times, temperatures, places) and vary the linking words.' };
     if (part === 'full') { res.plan = [`<b>Intro:</b> ${esc(introSection(t).example)}`, `<b>Overview:</b> ${esc(processSection(t, 'overview').example)}`, `<b>Body 1 (stages 1–${half}):</b> ${esc(body1)}`, `<b>Body 2 (stages ${half + 1}–${n}):</b> ${esc(body2)}`]; }
     return res;
   }
@@ -416,9 +446,9 @@
     const [p1, p2] = t.scn.panels;
     const base = (l) => l.replace(/\s*\(.*\)$/, '').replace(/\s*&.*$/, '').trim().toLowerCase();
     const named = (p) => { const seen = new Set(); return p.items.filter((i) => i.label && i.w * i.h < 2500 && !seen.has(base(i.label)) && seen.add(base(i.label))); };
-    const IN = { now: 'At present', before: 'Before the development', today: 'Today', after: 'After the redevelopment' };
+    const IN = { now: 'At present', before: 'Before the development', today: 'Today', after: 'After the development' };
     const inAt = (l) => isYear(l) ? `In ${l}` : IN[l.toLowerCase()] || `In ${l}`;
-    const span = (a, b) => isYear(a) && isYear(b) ? `between ${a} and ${b}` : `between ${when(a)} and ${when(b)}`;
+    const span = (a, b) => isYear(a) && isYear(b) ? `between ${a} and ${b}` : isYear(a) ? `between ${a} and the present day` : 'after the construction work';
     const pos = (i) => {
       const cx = i.x + i.w / 2, cy = i.y + i.h / 2;
       const ns = cy < 23 ? 'north' : cy > 46 ? 'south' : '';
@@ -450,7 +480,7 @@
     if (part === 'overview') {
       const ex = proposals
         ? `Overall, both proposals include ${kept.length ? the(kept.slice(0, 3)) : 'the same main buildings'}, but they differ in where these are placed. ${added.length ? `Only ${p2.label} includes ${anList(added)}` : 'The two layouts use the space quite differently'}${removed.length ? `, while ${the(removed)} appear${removed.length > 1 ? '' : 's'} only in ${p1.label}` : ''}.`
-        : `Overall, the area became ${builtUp > 0 ? 'considerably more developed' : 'noticeably different'} ${span(p1.label, p2.label)}${green < 0 ? ', with green space giving way to new buildings' : ''}. The most significant changes were the addition of ${anList(added.slice(0, 3))}${removed.length ? ', together with the removal of ' + the(removed.slice(0, 2)) : ''}, while ${kept.length ? the(kept.slice(0, 2)) + ' remained in place' : 'almost nothing stayed the same'}.`;
+        : `Overall, the area ${/^(today|now)$/i.test(p2.label) ? 'has become' : 'became'} ${builtUp > 0 ? 'considerably more developed' : 'noticeably different'} ${span(p1.label, p2.label)}${green < 0 ? ', with green space giving way to new buildings' : ''}. The most significant changes were the addition of ${anList(added.slice(0, 3))}${removed.length ? ', together with the removal of ' + the(removed.slice(0, 2)) : ''}, while ${kept.length ? the(kept.slice(0, 2)) + ' remained in place' : 'almost nothing stayed the same'}.`;
       return { title: 'For these maps', facts, exampleLabel: 'Your overview could be', example: ex };
     }
     let ex;
@@ -458,22 +488,24 @@
     const feat = (i) => /land$|trees$|^water$|^river$/i.test(base(i.label)) ? lc(i.label) : an(lc(i.label)); // "a factory", "a sports field", but "farmland"
     const other = (arr, ref) => arr.find((i) => i !== ref && pos(i) !== pos(ref)) || arr.find((i) => i !== ref);
     if (proposals) {
-      const k0 = kept[0] || p1.items[0];
-      const k0b = kept[0] ? m2.get(base(kept[0].label)) : null;
+      const k0 = kept.find((i) => pos(m2.get(base(i.label))) !== pos(i)) || kept[0] || named(p1)[0];
+      const k0b = m2.get(base(k0.label)) || null;
       const k1 = other(kept, k0);
       ex = `In ${p1.label}, the ${lc(k0.label)} is located in the ${pos(k0)} of the site${removed[0] ? `, with ${feat(removed[0])} to the ${pos(removed[0])}` : k1 ? `, with the ${lc(k1.label)} to the ${pos(k1)}` : ''}. In ${p2.label}, by contrast, ${k0b && pos(k0b) !== pos(k0) ? `the ${lc(k0.label)} is moved to the ${pos(k0b)}` : `the ${lc(k0.label)} stays in the same position`}${added[0] ? `, and ${feat(added[0])} is added in the ${pos(added[0])}` : ''}.`;
     } else {
       const r0 = removed[0], c0 = changed[0], a0 = added[0], a1 = added[1];
-      const k0 = other(kept.filter((i) => i !== c0), r0 || c0 || p1.items[0]) || kept[0];
-      const first = r0 || c0 || p1.items[0];
+      const now = !isYear(p2.label) && /^(today|now)$/i.test(p2.label);     // the second map is the present: "has been", not "had been"
+      const had = now ? (r0 && plural(r0) ? 'have' : 'has') : 'had';
+      const k0 = other(kept.filter((i) => i !== c0), r0 || c0 || named(p1)[0]) || kept[0];
+      const first = r0 || c0 || named(p1)[0];
       ex = `${inAt(p1.label)}, the ${pos(first)} of the area was occupied by ${feat(first)}${k0 ? `, with the ${lc(k0.label)} in the ${pos(k0)}` : ''}. ${isYear(p2.label) ? 'By ' + p2.label : inAt(p2.label)}, `;
-      if (r0 && a0) ex += `${plural(r0) ? 'these' : 'this'} ${lc(r0.label)} had been ${r0.kind === 'building' ? 'demolished' : 'cleared'} to make way for ${feat(a0)}`;
-      else if (c0 && a0) ex += `the ${lc(c0.label)} had been ${/smaller/i.test(m2.get(base(c0.label)).label) ? 'reduced in size' : 'altered'} to make room for ${feat(a0)}`;
-      else if (a0) ex += `${feat(a0)} had been built in the ${pos(a0)}`;
-      else ex += 'the layout had changed';
-      if (a1) ex += `, and a new ${lc(a1.label)} had been constructed in the ${pos(a1)}`;
+      if (r0 && a0) ex += `${plural(r0) ? 'these' : 'this'} ${lc(r0.label)} ${had} been ${r0.kind === 'building' ? 'replaced by' : 'cleared to make way for'} ${feat(a0)}`;
+      else if (c0 && a0) ex += `the ${lc(c0.label)} ${had} been ${/smaller/i.test(m2.get(base(c0.label)).label) ? 'reduced in size' : 'altered'} to make room for ${feat(a0)}`;
+      else if (a0) ex += `${feat(a0)} ${had} been built in the ${pos(a0)}`;
+      else ex += `the layout ${had} changed`;
+      if (a1) ex += plural(a1) ? `, and new ${lc(a1.label)} ${now ? 'have' : 'had'} been built in the ${pos(a1)}` : `, and a new ${lc(a1.label)} ${had} been constructed in the ${pos(a1)}`;
       ex += '.';
-      if (k0) ex += ` The ${lc(k0.label)} remained in the same position${changed.includes(k0) ? ', although it was ' + (/smaller/i.test(m2.get(base(k0.label)).label) ? 'reduced in size' : /extended|larger|bigger/i.test(m2.get(base(k0.label)).label) ? 'extended' : 'altered') : ''}.`;
+      if (k0) ex += ` The ${lc(k0.label)} ${now ? (plural(k0) ? 'remain' : 'remains') : 'remained'} in the same position${changed.includes(k0) ? `, although ${plural(k0) ? 'they' : 'it'} ${now ? (plural(k0) ? 'have been' : 'has been') : (plural(k0) ? 'were' : 'was')} ` + (/smaller/i.test(m2.get(base(k0.label)).label) ? 'reduced in size' : /extended|larger|bigger/i.test(m2.get(base(k0.label)).label) ? 'extended' : 'altered') : ''}.`;
     }
     const res = { title: 'For these maps — what changed where', facts, exampleLabel: 'Your body paragraph could start', example: ex };
     if (part === 'full') res.plan = [`<b>Intro:</b> ${esc(introSection(t).example)}`, `<b>Overview:</b> ${esc(mapSection(t, 'overview').example)}`, `<b>Body 1:</b> ${esc(ex)}`, `<b>Body 2:</b> the other part of the area — ${esc(list(added.slice(2).concat(kept.slice(1)).map((i) => i.label)) || 'what stayed the same')}`];
@@ -486,7 +518,7 @@
     const g = T2[type];
     const opinionLine = { opinion: 'I completely agree with this view because ___.', discuss: 'In my opinion, ___ because ___.', problem: 'This essay will examine the main causes of this problem and suggest some possible solutions.', advdis: 'This essay will discuss the benefits and drawbacks of this trend.', twopart: 'This essay will explain why this is happening and consider whether it is a positive or negative development.' }[type];
     if (part === 'intro') {
-      return { title: 'For this question', table: [['The question says', 'You can write'], [q.q.split(/[.?]/)[0] + '.', para]], exampleLabel: 'Your introduction could be', example: `${para} ${opinionLine}` };
+      return { title: 'For this question', table: [['The question says', 'You can write'], [q.s || q.q.split(/[.?]/)[0] + '.', para]], exampleLabel: 'Your introduction could be', example: `${para} ${opinionLine}` };
     }
     const plans = {
       opinion: ['<b>Body 1:</b> your first reason + explanation + example', '<b>Body 2:</b> your second reason + explanation + example', '<b>Optional:</b> the opposite view + why it is weaker'],

@@ -54,19 +54,21 @@
 
   <!-- Three ways in. That is the whole home page. -->
   <div class="tiles">
-    <button class="tile" data-task="1">
+    <button class="tile tile-t1" data-task="1">
       <span class="tile-ico"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg></span>
       <span class="tile-name">Task 1</span>
       <span class="tile-desc">Describe a chart, table, process or map</span>
       <span class="tile-meta">20 min · 150+ words</span>
+      <span class="tile-count" id="tileCount1"></span>
     </button>
-    <button class="tile" data-task="2">
+    <button class="tile tile-t2" data-task="2">
       <span class="tile-ico"><svg class="icon" aria-hidden="true"><use href="#i-doc"/></svg></span>
       <span class="tile-name">Task 2</span>
       <span class="tile-desc">Write an essay on an exam question</span>
       <span class="tile-meta">40 min · 250+ words</span>
+      <span class="tile-count" id="tileCount2"></span>
     </button>
-    <button class="tile" data-go="drills">
+    <button class="tile tile-pr" data-go="drills">
       <span class="tile-ico"><svg class="icon" aria-hidden="true"><use href="#i-target"/></svg></span>
       <span class="tile-name">Practice</span>
       <span class="tile-desc">Short drills, scored as you type</span>
@@ -98,6 +100,7 @@
   <div class="practice-head">
     <button class="btn btn-ghost" data-go="home"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Home</button>
     <h2 id="practiceTitle">Task 1</h2>
+    <span class="bank-count" id="bankCount"></span>
   </div>
 
   <div class="toolbar glass">
@@ -111,7 +114,7 @@
         <div class="label" id="filterLabel">Chart type</div>
         <div class="row">
           <select id="kindSelect" class="select" aria-labelledby="filterLabel"></select>
-          <button class="btn btn-secondary" id="newTaskBtn"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>New chart</button>
+          <button class="btn btn-secondary" id="newTaskBtn"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span id="newTaskLabel">New chart</span></button>
         </div>
       </div>
     </div>
@@ -154,7 +157,7 @@
 <!-- ───────── RESULTS ───────── -->
 <section id="view-results" class="view" hidden>
   <div class="practice-head">
-    <button class="btn btn-ghost" id="backToPractice"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Back to writing</button>
+    <button class="btn btn-ghost" id="backToPractice"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg><span id="backLabel">Back to writing</span></button>
     <h2>Your feedback</h2>
   </div>
 

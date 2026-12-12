@@ -112,15 +112,19 @@
   const RUBRIC = 'Summarise the information by selecting and reporting the main features, and make comparisons where relevant. Write at least 150 words.';
   const isYear = (s) => /^\d{4}$/.test(String(s));
 
+  const joinList = (a) => a.length <= 2 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+
   function promptFor(scn, d) {
     const t = scn.title.charAt(0).toLowerCase() + scn.title.slice(1);
-    const c = scn.cats;
+    const c = scn.cats || [];                  // processes and maps have none
+    const span = isYear(c[0]) ? ` between ${c[0]} and ${c[c.length - 1]}` : '';   // months are already in the title
+    const years = isYear(scn.series && scn.series[0]) ? ' in ' + joinList(scn.series) : '';
     switch (scn.type) {
-      case 'line': return `The line graph below shows the ${t} between ${c[0]} and ${c[c.length - 1]}.`;
-      case 'bar': return `The bar chart below shows the ${t}${isYear(scn.series[0]) ? ' in ' + scn.series.join(' and ') : ''}.`;
-      case 'pie': return `The pie charts below show the ${t} in ${scn.series.join(' and ')}.`;
-      case 'table': return `The table below shows the ${t}${isYear(scn.series[0]) ? ' in ' + scn.series.join(' and ') : ''}.`;
-      case 'mixed': return `The chart below shows the ${t} between ${c[0]} and ${c[c.length - 1]}.`;
+      case 'line': return `The line graph below shows the ${t}${span}.`;
+      case 'bar': return `The bar chart below shows the ${t}${years}.`;
+      case 'pie': return `The pie charts below show the ${t}${years}.`;
+      case 'table': return `The table below shows the ${t}${years}.`;
+      case 'mixed': return `The chart below shows the ${t}${span}.`;
       case 'process': return `The diagram below shows ${t}.`;
       case 'map': return `The maps below show ${t}.`;
     }
@@ -128,7 +132,7 @@
 
   /* ───────── description for the AI grader ───────── */
   function describe(scn, d) {
-    if (scn.type === 'process') return `Process diagram: ${scn.title}. Steps in order: ${scn.steps.map((s, i) => `${i + 1}) ${s}`).join('; ')}.${scn.cycle ? ' The process is a cycle (last step leads back to the first).' : ''}`;
+    if (scn.type === 'process') return `Process diagram: ${scn.title}. Steps in order: ${scn.steps.map((s, i) => `${i + 1}) ${stepLabel(s)}`).join('; ')}.${scn.cycle ? ' The process is a cycle (last step leads back to the first).' : ''}`;
     if (scn.type === 'map') {
       return `Maps: ${scn.title}. ` + scn.panels.map((p) => `${p.label}: ${p.items.filter((i) => i.label).map((i) => `${i.label} (${i.kind}, at left=${i.x}% top=${i.y}% size=${i.w}x${i.h})`).join('; ')}`).join('. ');
     }
@@ -140,8 +144,19 @@
   }
 
   /* ───────── renderers ───────── */
-  let charts = [];
-  function destroyCharts() { charts.forEach((c) => c.destroy()); charts = []; }
+  // Every Chart.js instance is tied to the element it was drawn in. Re-drawing
+  // an element frees its old charts, and so does removing it from the page —
+  // but drawing in one place never touches a chart somewhere else.
+  let live = [];        // { chart, host }
+  let host = null;      // element currently being rendered into
+  const charts = { push(chart) { live.push({ chart, host }); } };
+  function destroyCharts(el) {
+    live = live.filter((x) => {
+      if (x.host !== el && x.chart.canvas && x.chart.canvas.isConnected) return true;
+      try { x.chart.destroy(); } catch (e) { /* already gone */ }
+      return false;
+    });
+  }
 
   function canvas(el, h) {
     const wrap = document.createElement('div');
@@ -264,7 +279,7 @@
 
   /* Process diagram: boxes in a snake layout with arrows */
   function renderProcess(el, scn) {
-    const steps = scn.steps;
+    const steps = scn.steps.map(stepLabel);
     const cols = 3, bw = 200, bh = 70, gx = 60, gy = 50, pad = 20;
     const rows = Math.ceil(steps.length / cols);
     const W = pad * 2 + cols * bw + (cols - 1) * gx;
@@ -355,7 +370,8 @@
       rubric: RUBRIC,
       describe: () => describe(scn, d),
       render(el) {
-        destroyCharts();
+        destroyCharts(el);
+        host = el;
         el.innerHTML = '';
         const h = document.createElement('div');
         h.className = 'chart-title';
@@ -372,9 +388,12 @@
     };
   }
 
-  window.generateTask1 = function (kind) {
+  /* choose(pool) lets the caller decide which scenario comes next (app.js uses
+     it to avoid repeats). Without it the pick is random, which is what the
+     drills want. */
+  window.generateTask1 = function (kind, choose) {
     const pool = kind && kind !== 'any' ? ALL().filter((s) => s.type === kind) : ALL();
-    const scn = pick(pool);
+    const scn = (choose && choose(pool)) || pick(pool);
     let d = null;
     if (scn.type === 'line') d = genLine(scn);
     else if (scn.type === 'bar' || scn.type === 'table') d = genBar(scn);
@@ -385,6 +404,7 @@
 
   /* Enough to rebuild the exact same question later (draft resume, sync). */
   window.serializeTask1 = (t) => ({ id: t.id, type: t.type, data: t.data });
+  window.task1Pool = (kind) => (kind && kind !== 'any' ? ALL().filter((s) => s.type === kind) : ALL()).map((s) => ({ id: s.id, type: s.type }));
 
   window.restoreTask1 = function (saved) {
     if (!saved || !saved.id) return null;

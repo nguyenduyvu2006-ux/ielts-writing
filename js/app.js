@@ -2,10 +2,12 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const ico = (n) => `<svg class="icon" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const LS_BAND = 'iwl_band';
   const LS_HIST = 'iwl_history';
   const LS_GUIDE = 'iwl_guide';
   const LS_DRAFT = 'iwl_draft';
+  const LS_SEEN = 'iwl_seen';
 
   const MODES = {
     1: [['full', 'Full answer'], ['intro', 'Introduction'], ['overview', 'Overview'], ['body', 'Body paragraph']],
@@ -17,21 +19,26 @@
   const TIME_LIMIT = { 1: 20 * 60, 2: 40 * 60 };
   const CRIT = { 1: 'Task Achievement', 2: 'Task Response' };
   const CRIT_NAMES = { c1: 'Task Achievement / Response', c2: 'Coherence & Cohesion', c3: 'Lexical Resource', c4: 'Grammar' };
+  const T2_RUBRIC = 'Give reasons for your answer and include any relevant examples from your own knowledge or experience. Write at least 250 words.';
 
   const state = {
     band: Number(localStorage.getItem(LS_BAND)) || 0,
     task: 1, mode: 'full', kind: 'any',
-    current: null,       // task object (task1 chart or task2 question)
-    result: null,        // grade result
-    model: null,         // model answer result
+    current: null,       // the question on screen (task 1 chart or task 2 question)
+    dirty: false,        // the editor holds text that is not graded and not yet saved
+    result: null,        // grade result being shown
+    resultEssay: '',     // the text that result belongs to
+    resultBand: 0,       // the target it was graded against
+    model: null,         // model answer for the current question + mode
     timer: { start: null, int: null },
-    editing: false,      // came back from results to improve
     returnTo: 'practice',
   };
 
   /* ───────── navigation ───────── */
   function go(view) {
+    saveDraft();                 // leaving the editor: don't wait for the autosave timer
     document.querySelectorAll('.view').forEach((v) => (v.hidden = v.id !== 'view-' + view));
+    document.body.dataset.view = view;
     window.scrollTo(0, 0);
     if (view === 'home') renderHome();
     if (view === 'history') { renderHistory(); renderProgress(); }
@@ -49,30 +56,74 @@
       x.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
     $('bandChip').textContent = 'Target: ' + fmtBand(b);
-    if (state.current) renderGuide();
+    if (state.current && !$('view-practice').hidden) renderGuide();
   }
   const fmtBand = (b) => (b >= 8 ? '8.0+' : Number(b).toFixed(1));
+  // The band is a setting, not a step: the picker shows until a band is chosen,
+  // and again whenever the chip in the top bar is pressed.
   $('bandGrid').addEventListener('click', (e) => {
     const b = e.target.closest('.band-btn');
     if (!b) return;
     setBand(Number(b.dataset.band));
-    if (!bandPickerPinned) $('bandSetup').hidden = true;   // chosen — get out of the way
+    $('bandSetup').hidden = true;
   });
-
-  // The band is a setting, not a step: show the picker only until it is set.
-  let bandPickerPinned = false;
   $('bandChip').addEventListener('click', () => {
-    bandPickerPinned = true;
     go('home');
     $('bandSetup').hidden = false;
     $('bandSetup').scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
-
   if (state.band) { setBand(state.band); $('bandSetup').hidden = true; }
 
-  /* ───────── task selection ───────── */
+  /* ───────── no repeats ─────────
+     Every question that has been put on screen is remembered on this device.
+     A new question is always one that has never been shown; when none are
+     left, the ones that were skipped come back (longest ago first); only when
+     every question in the pool has been answered does a second round begin. */
+  function loadSeen() {
+    try { const s = JSON.parse(localStorage.getItem(LS_SEEN)); return s && typeof s === 'object' && !Array.isArray(s) ? s : {}; } catch { return {}; }
+  }
+  const seen = loadSeen();                       // id -> [shownAt, answeredAt | 0]
+  const saveSeen = () => { try { localStorage.setItem(LS_SEEN, JSON.stringify(seen)); } catch { /* storage full */ } };
+  let newRound = false;
+  function pickFresh(pool) {
+    const cur = state.current && state.current.id;
+    const any = (a) => a[Math.floor(Math.random() * a.length)];
+    let c = pool.filter((x) => !seen[x.id]);
+    if (!c.length) {
+      const skipped = pool.filter((x) => !seen[x.id][1] && x.id !== cur).sort((a, b) => seen[a.id][0] - seen[b.id][0]);
+      c = skipped.slice(0, Math.max(1, Math.ceil(skipped.length / 3)));
+    }
+    newRound = false;
+    if (!c.length) {
+      pool.forEach((x) => { delete seen[x.id]; });
+      c = pool.filter((x) => x.id !== cur);
+      if (!c.length) c = pool;
+      newRound = true;
+    }
+    const item = any(c);
+    seen[item.id] = [Date.now(), 0];
+    saveSeen();
+    return item;
+  }
+  function markAnswered(id) {
+    if (!id) return;
+    seen[id] = [(seen[id] && seen[id][0]) || Date.now(), Date.now()];
+    saveSeen();
+  }
+  const poolFor = (task, kind) => task === 1
+    ? task1Pool(kind)
+    : (kind === 'any' ? TASK2_BANK : TASK2_BANK.filter((q) => q.type === kind));
+  function renderBankCount() {
+    const pool = poolFor(state.task, state.kind);
+    const done = pool.filter((x) => seen[x.id] && seen[x.id][1]).length;
+    $('bankCount').textContent = newRound ? `All ${pool.length} done — new round` : `${done} / ${pool.length} done`;
+    $('bankCount').title = 'Questions you have answered in this set. Nothing repeats until you have seen them all.';
+  }
+
+  /* ───────── choosing a task ───────── */
   document.querySelectorAll('[data-task]').forEach((c) => c.addEventListener('click', () => {
-    if (!state.band) { setBand(6.5); }
+    if (!okToLeaveDraft()) return;
+    if (!state.band) { setBand(6.5); $('bandSetup').hidden = true; }
     startTask(Number(c.dataset.task));
   }));
 
@@ -80,46 +131,69 @@
     state.task = task;
     state.mode = 'full';
     state.kind = 'any';
-    $('practiceTitle').textContent = task === 1 ? 'Task 1 — Academic' : 'Task 2 — Essay';
-    $('filterLabel').textContent = task === 1 ? 'Chart type' : 'Question type';
-    const sel = $('kindSelect');
-    sel.innerHTML = (task === 1 ? KINDS1 : KINDS2).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+    mountPractice();
+    newTask();
+    go('practice');
+  }
+
+  /* Draw the writing view's controls from state. Everything that opens the
+     view (a tile, a saved draft, an old answer) goes through here, so the
+     title, filter, pills and guide can never belong to another task. */
+  function mountPractice() {
+    const one = state.task === 1;
+    $('practiceTitle').textContent = one ? 'Task 1 — Academic' : 'Task 2 — Essay';
+    $('view-practice').dataset.task = state.task;
+    $('filterLabel').textContent = one ? 'Chart type' : 'Question type';
+    $('newTaskLabel').textContent = one ? 'New chart' : 'New question';
+    $('kindSelect').innerHTML = (one ? KINDS1 : KINDS2).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+    $('kindSelect').value = state.kind;
     renderModePills();
     $('guidePanel').hidden = localStorage.getItem(LS_GUIDE) !== '1';
     $('guideBtn').setAttribute('aria-expanded', $('guidePanel').hidden ? 'false' : 'true');
-    newTask();
-    go('practice');
+  }
+
+  function renderQuestion() {
+    const c = state.current;
+    $('promptText').textContent = c.prompt;
+    if (state.task === 1) c.render($('chartArea'));
+    else $('chartArea').innerHTML = `<span class="band-tag">${esc(c.title)}${c.topic ? ' · ' + esc(c.topic) : ''}</span>`;
+    $('modelPanel').hidden = true;
+    renderBankCount();
   }
 
   function renderModePills() {
     $('modePills').innerHTML = MODES[state.task].map(([v, l]) => `<button class="pill ${v === state.mode ? 'active' : ''}" data-mode="${v}" aria-pressed="${v === state.mode}">${l}</button>`).join('');
   }
+  // Changing what you practise keeps what you have typed: the question is the
+  // same, only the target (and the model answer for it) changes.
   $('modePills').addEventListener('click', (e) => {
     const p = e.target.closest('.pill');
-    if (!p) return;
+    if (!p || p.dataset.mode === state.mode) return;
     state.mode = p.dataset.mode;
+    state.model = null;
+    $('modelPanel').hidden = true;
     renderModePills();
-    resetEditor();
+    showTimer();
     updateRubric();
+    if (state.dirty) saveDraft();
   });
-  $('kindSelect').addEventListener('change', (e) => { state.kind = e.target.value; newTask(); });
-  $('newTaskBtn').addEventListener('click', newTask);
+  $('kindSelect').addEventListener('change', (e) => {
+    if (!okToLeaveDraft()) { e.target.value = state.kind; return; }
+    state.kind = e.target.value;
+    newTask();
+  });
+  $('newTaskBtn').addEventListener('click', () => { if (okToLeaveDraft()) newTask(); });
 
   function newTask() {
     clearDraft();
     state.model = null;
-    $('modelPanel').hidden = true;
     if (state.task === 1) {
-      state.current = generateTask1(state.kind);
-      $('promptText').textContent = state.current.prompt;
-      state.current.render($('chartArea'));
+      state.current = generateTask1(state.kind, pickFresh);
     } else {
-      const pool = state.kind === 'any' ? TASK2_BANK : TASK2_BANK.filter((q) => q.type === state.kind);
-      const q = pool[Math.floor(Math.random() * pool.length)];
-      state.current = { type: q.type, title: TASK2_TYPES[q.type], topic: q.topic, q: q.q, para: q.para, prompt: q.q, rubric: 'Give reasons for your answer and include any relevant examples from your own knowledge or experience. Write at least 250 words.' };
-      $('chartArea').innerHTML = `<span class="band-tag">${TASK2_TYPES[q.type]} · ${q.topic}</span>`;
-      $('promptText').textContent = q.q;
+      const q = pickFresh(poolFor(2, state.kind));
+      state.current = { id: q.id, type: q.type, title: TASK2_TYPES[q.type], topic: q.topic, s: q.s, q: q.q, para: q.para, prompt: q.q, rubric: T2_RUBRIC };
     }
+    renderQuestion();
     resetEditor();
     updateRubric();
   }
@@ -155,43 +229,47 @@
 
   /* ───────── editor, timer, word count ───────── */
   const essay = $('essay');
+  const countWords = (t) => t.trim().split(/\s+/).filter(Boolean).length;
   function resetEditor() {
-    if (!state.editing) essay.value = '';
-    state.editing = false;
+    essay.value = '';
+    state.dirty = false;
     stopTimer();
     state.timer.start = null;
-    $('timer').textContent = state.mode === 'full' ? fmtTime(TIME_LIMIT[state.task]) : '00:00';
-    $('timer').className = 'timer';
+    showTimer();
     updateWords();
     $('practiceError').hidden = true;
   }
-  function updateWords() {
-    const n = essay.value.trim().split(/\s+/).filter(Boolean).length;
-    $('wordCount').textContent = n;
-  }
+  function updateWords() { $('wordCount').textContent = countWords(essay.value); }
   essay.addEventListener('input', () => {
+    state.dirty = true;
     updateWords();
+    $('practiceError').hidden = true;
     if (!state.timer.start && essay.value.trim()) startTimer();
     clearTimeout(draftTimer);
     draftTimer = setTimeout(saveDraft, 600);
   });
   window.addEventListener('pagehide', saveDraft);
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveDraft(); });
+
+  // The clock runs from the first word. It can be stopped (while the AI is
+  // marking) and picked up again without losing the time already used.
   function startTimer() {
-    state.timer.start = Date.now();
-    state.timer.int = setInterval(tick, 1000);
-    tick();
+    if (!state.timer.start) state.timer.start = Date.now();
+    clearInterval(state.timer.int);
+    state.timer.int = setInterval(showTimer, 1000);
+    showTimer();
   }
   function stopTimer() { clearInterval(state.timer.int); state.timer.int = null; }
-  function tick() {
-    const el = Math.floor((Date.now() - state.timer.start) / 1000);
+  function showTimer() {
     const t = $('timer');
+    const el = state.timer.start ? Math.floor((Date.now() - state.timer.start) / 1000) : 0;
     if (state.mode === 'full') {
       const left = TIME_LIMIT[state.task] - el;
       t.textContent = (left < 0 ? '-' : '') + fmtTime(Math.abs(left));
       t.className = 'timer' + (left < 0 ? ' over' : left < 300 ? ' warn' : '');
     } else {
       t.textContent = fmtTime(el);
+      t.className = 'timer';
     }
   }
   const fmtTime = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -209,19 +287,33 @@
   function busy(on, text) { $('overlay').hidden = !on; if (text) $('overlayText').textContent = text; }
 
   $('gradeBtn').addEventListener('click', async () => {
-    const words = essay.value.trim().split(/\s+/).filter(Boolean).length;
-    if (words < 10) { showErr('Write at least a few sentences first.'); return; }
+    const text = essay.value.trim();
+    if (countWords(text) < 10) { showErr('Write at least a few sentences first.'); return; }
+    const running = !!state.timer.int;
     stopTimer();
     busy(true, 'Examining your writing… (20-40 seconds)');
+    let result;
     try {
-      state.result = await AI.call(payload('grade'));
-      state.model = null;
-      state.returnTo = 'practice';
-      clearDraft();
-      saveAttempt();
-      showResults();
-    } catch (e) { showErr(e.message); }
+      result = await AI.call(payload('grade'));
+      if (!result || !result.scores || result.overall == null) throw new Error('The AI reply was incomplete. Please try again.');
+    } catch (e) {
+      busy(false);
+      if (running) startTimer();            // nothing was marked — the clock carries on
+      showErr(e.message);
+      return;
+    }
+    state.result = result;
+    state.resultEssay = text;
+    state.resultBand = state.band;
+    state.model = null;
+    state.returnTo = 'practice';
+    state.dirty = false;
+    clearTimeout(draftTimer);
+    clearDraft();
+    markAnswered(state.current.id);
+    saveAttempt();
     busy(false);
+    showResults();
   });
 
   $('modelBtn').addEventListener('click', async () => {
@@ -235,31 +327,41 @@
     busy(false);
   });
   $('closeModel').addEventListener('click', () => ($('modelPanel').hidden = true));
-  function showErr(m) { const el = $('practiceError'); el.innerHTML = ico('alert') + esc(m); el.hidden = false; }
+  function showErr(m) {
+    const el = $('practiceError');
+    el.innerHTML = ico('alert') + esc(m);
+    el.hidden = false;
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
 
   /* ───────── results ───────── */
+  const fmtScore = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(1) : '–'; };
   function showResults() {
     const r = state.result;
-    const s = r.scores;
+    const s = r.scores || {};
+    const old = !!state.current.stub;             // saved before questions were stored with answers
     $('scoreRow').innerHTML = [
       [CRIT[state.task], s.c1], ['Coherence & Cohesion', s.c2], ['Lexical Resource', s.c3], ['Grammar', s.c4],
-    ].map(([k, v]) => `<div class="score"><div class="v">${fmtScore(v)}</div><div class="k">${k}</div></div>`).join('')
-      + `<div class="score overall"><div class="v">${fmtScore(r.overall)}</div><div class="k">Overall · target ${fmtBand(state.band)}</div></div>`;
-    $('resSummary').textContent = r.summary;
+    ].map(([k, v], i) => `<div class="score c${i + 1}"><div class="v">${fmtScore(v)}</div><div class="k">${k}</div></div>`).join('')
+      + `<div class="score overall"><div class="v">${fmtScore(r.overall)}</div><div class="k">Overall · target ${fmtBand(state.resultBand || state.band)}</div></div>`;
+    $('resSummary').textContent = r.summary || '';
     const da = $('resData');
     if (r.data_accuracy) { da.innerHTML = ico('chart') + '<span>Data check — ' + esc(r.data_accuracy) + '</span>'; da.hidden = false; da.classList.toggle('bad', /wrong|incorrect|inaccura|error/i.test(r.data_accuracy)); } else da.hidden = true;
-    $('resStrengths').innerHTML = r.strengths.map((x) => `<li>${esc(x)}</li>`).join('');
-    $('resImprovements').innerHTML = r.improvements.map((i) => `<div class="imp"><b>${esc(i.issue)}</b><div class="ex">"${esc(i.example)}"</div><div class="fx">→ ${esc(i.fix)}</div></div>`).join('');
-    $('cmpOriginal').textContent = essay.value.trim();
-    $('cmpRewrite').textContent = r.rewrite;
-    $('resChanges').innerHTML = r.changes.map((c) => `<div class="chg"><span class="o">${esc(c.original)}</span> → <span class="n">${esc(c.improved)}</span><span class="w">${esc(c.why)}</span></div>`).join('');
-    $('resModel').innerHTML = `<button class="btn btn-secondary btn-big" id="loadModelBtn">${ico('book')}Load model answer</button>`;
-    if (state.model) renderModel($('resModel'), state.model);
+    $('resStrengths').innerHTML = (r.strengths || []).map((x) => `<li>${esc(x)}</li>`).join('');
+    $('resImprovements').innerHTML = (r.improvements || []).map((i) => `<div class="imp"><b>${esc(i.issue)}</b><div class="ex">"${esc(i.example)}"</div><div class="fx">→ ${esc(i.fix)}</div></div>`).join('');
+    $('cmpOriginal').textContent = state.resultEssay;
+    $('cmpRewrite').textContent = r.rewrite || '';
+    $('resChanges').innerHTML = (r.changes || []).map((c) => `<div class="chg"><span class="o">${esc(c.original)}</span> → <span class="n">${esc(c.improved)}</span><span class="w">${esc(c.why)}</span></div>`).join('');
+    $('resModel').innerHTML = old
+      ? '<p class="muted">This answer was saved before the question bank was replaced, so its chart is no longer available. Your feedback above is complete.</p>'
+      : `<button class="btn btn-secondary btn-big" id="loadModelBtn">${ico('book')}Load model answer</button>`;
+    if (state.model && !old) renderModel($('resModel'), state.model);
+    $('tryAgainBtn').hidden = old;
+    $('backLabel').textContent = state.returnTo === 'history' ? 'Back to history' : 'Back to writing';
+    $('view-results').dataset.task = state.task;
     switchTab('feedback');
     go('results');
   }
-  const fmtScore = (v) => Number(v).toFixed(1);
-  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
   function switchTab(name) {
     document.querySelectorAll('.tab').forEach((t) => {
@@ -271,66 +373,124 @@
   }
   $('resTabs').addEventListener('click', (e) => { const t = e.target.closest('.tab'); if (t) switchTab(t.dataset.tab); });
   $('resModel').addEventListener('click', async (e) => {
-    if (e.target.id !== 'loadModelBtn') return;
+    if (!e.target.closest('#loadModelBtn')) return;
     busy(true, 'Writing a model answer at your level…');
-    try { state.model = await AI.call(payload('model')); renderModel($('resModel'), state.model); } catch (err) { alert(err.message); }
+    try {
+      state.model = await AI.call(payload('model'));
+      renderModel($('resModel'), state.model);
+    } catch (err) {
+      const old = $('resModel').querySelector('.error');
+      if (old) old.remove();
+      $('resModel').insertAdjacentHTML('beforeend', `<p class="error" role="alert">${ico('alert')}${esc(err.message)}</p>`);
+    }
     busy(false);
   });
-  $('backToPractice').addEventListener('click', () => {
-    if (state.returnTo === 'history') return go('history');
-    if (state.returnTo === 'home') return go('home');
-    state.editing = true;
+
+  $('backToPractice').addEventListener('click', () => go(state.returnTo === 'history' ? 'history' : 'practice'));
+
+  // "Improve & resubmit". Straight after marking, the writing view still holds
+  // this question and this text. From the history list it has to be rebuilt.
+  $('tryAgainBtn').addEventListener('click', () => {
+    if (state.returnTo === 'history') {
+      if (!okToLeaveDraft()) return;
+      clearDraft();
+      state.kind = 'any';
+      mountPractice();
+      renderQuestion();
+      resetEditor();
+      essay.value = state.resultEssay;
+      updateWords();
+      updateRubric();
+      state.returnTo = 'practice';
+    }
+    go('practice');
+    essay.focus();
+  });
+  $('newFromResults').addEventListener('click', () => {
+    if (!okToLeaveDraft()) return;
+    if (state.returnTo === 'history') return startTask(state.task);
+    newTask();                                   // same task, same mode, same filter
     go('practice');
   });
-  $('tryAgainBtn').addEventListener('click', () => { state.editing = true; go('practice'); essay.focus(); });
-  $('newFromResults').addEventListener('click', () => { newTask(); go('practice'); });
 
   function renderModel(el, m) {
     el.innerHTML = `<span class="band-tag">Band ${fmtScore(m.band)} model — one step above your target</span>
       <div class="model-text">${esc(m.model_answer)}</div>
-      <h3>How it is organised</h3><ul>${m.structure_notes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
-      <h3>Useful vocabulary</h3><div class="vocab">${m.vocabulary.map((v) => `<div><b>${esc(v.phrase)}</b><i>${esc(v.meaning)}</i>${esc(v.example)}</div>`).join('')}</div>`;
+      <h3>How it is organised</h3><ul>${(m.structure_notes || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      <h3>Useful vocabulary</h3><div class="vocab">${(m.vocabulary || []).map((v) => `<div><b>${esc(v.phrase)}</b><i>${esc(v.meaning)}</i>${esc(v.example)}</div>`).join('')}</div>`;
   }
 
   /* ───────── history ───────── */
-  function loadHist() { try { return JSON.parse(localStorage.getItem(LS_HIST)) || []; } catch { return []; } }
+  function loadHist() {
+    try { const h = JSON.parse(localStorage.getItem(LS_HIST)); return Array.isArray(h) ? h.filter((a) => a && a.result) : []; } catch { return []; }
+  }
+  const questionOf = (cur, task) => task === 1
+    ? { chart: serializeTask1(cur) }
+    : { q: { id: cur.id, type: cur.type, title: cur.title, topic: cur.topic, s: cur.s, para: cur.para, q: cur.q } };
+  // The marking has been paid for by the time this runs, so it must not be
+  // able to stop the result from appearing: if storage is full, older answers
+  // make room, and if it still fails the result is simply not kept.
   function saveAttempt() {
     const h = loadHist();
     h.unshift({
       id: Date.now(), date: new Date().toISOString(), task: state.task, mode: state.mode, band: state.band,
-      prompt: state.current.prompt, essay: essay.value.trim(), result: state.result,
+      prompt: state.current.prompt, essay: state.resultEssay, result: state.result,
+      ...questionOf(state.current, state.task),
     });
-    localStorage.setItem(LS_HIST, JSON.stringify(h.slice(0, 100)));
+    for (const keep of [100, 50, 20, 5]) {
+      try { localStorage.setItem(LS_HIST, JSON.stringify(h.slice(0, keep))); return; } catch { /* try with fewer */ }
+    }
   }
   function renderHistory() {
     const h = loadHist();
     $('historyList').innerHTML = h.length ? h.map((a) => `
-      <div class="hist" data-id="${a.id}">
-        <div><div class="t">Task ${a.task} · ${labelMode(a.task, a.mode)}</div><div class="m">${new Date(a.date).toLocaleString()} · ${esc(a.prompt).slice(0, 90)}…</div></div>
-        <div class="b">${fmtScore(a.result.overall)}</div>
-      </div>`).join('') : '<p class="muted">No attempts yet.</p>';
+      <button class="hist" data-id="${a.id}">
+        <span><span class="t"><i class="dot t${a.task === 2 ? 2 : 1}"></i>Task ${a.task} · ${esc(labelMode(a.task, a.mode))}</span><span class="m">${new Date(a.date).toLocaleString()} · ${esc(String(a.prompt || '').slice(0, 90))}…</span></span>
+        <span class="b">${fmtScore(a.result.overall)}</span>
+      </button>`).join('') : '<p class="muted">No attempts yet.</p>';
+    $('clearHistory').hidden = !h.length;
   }
-  const labelMode = (t, m) => (MODES[t].find(([v]) => v === m) || [])[1] || m;
+  const labelMode = (t, m) => ((MODES[t] || []).find(([v]) => v === m) || [])[1] || m;
   $('historyList').addEventListener('click', (e) => {
     const row = e.target.closest('.hist');
     if (!row) return;
     const a = loadHist().find((x) => x.id === Number(row.dataset.id));
     if (!a) return;
-    state.task = a.task; state.mode = a.mode; state.band = a.band; state.result = a.result; state.model = null;
-    state.current = { prompt: a.prompt, rubric: '', describe: () => '', title: '' };
-    essay.value = a.essay;
+    // Anything half-written belongs to the question that is about to leave
+    // the screen: store it now, under that question.
+    saveDraft();
+    state.dirty = false;
+    let cur = null;
+    if (a.task === 1 && a.chart) cur = restoreTask1(a.chart);
+    else if (a.task === 2 && a.q) cur = { ...a.q, prompt: a.q.q || a.prompt, rubric: T2_RUBRIC };
+    state.task = a.task === 2 ? 2 : 1;
+    state.mode = (MODES[state.task].find(([v]) => v === a.mode) || ['full'])[0];
+    state.current = cur || { prompt: a.prompt, rubric: '', describe: () => '', title: '', stub: true };
+    state.result = a.result;
+    state.resultEssay = a.essay || '';
+    state.resultBand = a.band;
+    state.model = null;
     state.returnTo = 'history';
     showResults();
   });
-  $('clearHistory').addEventListener('click', () => { if (confirm('Delete all saved attempts?')) { localStorage.removeItem(LS_HIST); renderHistory(); } });
+  $('clearHistory').addEventListener('click', () => {
+    if (!confirm('Delete all saved answers and your progress chart? This cannot be undone.')) return;
+    localStorage.removeItem(LS_HIST);
+    renderHistory();
+    renderProgress();
+  });
 
   /* ───────── draft autosave ─────────
      Losing half an essay to a closed tab is the worst thing this app could do,
-     so the answer is written to disk as it is typed. */
+     so the answer is written to disk as it is typed. Only text that was typed
+     and not yet marked counts (state.dirty): a marked essay, or an old answer
+     opened from the history, is never turned back into a draft. */
   let draftTimer = null;
   function saveDraft() {
+    clearTimeout(draftTimer);
+    if (!state.dirty || !state.current || state.current.stub) return;
     const text = essay.value;
-    if (!state.current || !text.trim()) { clearDraft(); return; }
+    if (!text.trim()) { clearDraft(); return; }
     const d = {
       at: Date.now(),
       task: state.task,
@@ -340,142 +500,52 @@
       text,
       elapsed: state.timer.start ? Math.floor((Date.now() - state.timer.start) / 1000) : 0,
       prompt: state.current.prompt,
+      ...questionOf(state.current, state.task),
     };
-    if (state.task === 1) d.chart = serializeTask1(state.current);
-    else d.q = { type: state.current.type, title: state.current.title, topic: state.current.topic, para: state.current.para, q: state.current.q };
     try { localStorage.setItem(LS_DRAFT, JSON.stringify(d)); } catch { /* quota — nothing we can do */ }
   }
   function loadDraft() {
     try {
       const d = JSON.parse(localStorage.getItem(LS_DRAFT));
       if (!d || !d.text || !d.text.trim()) return null;
-      d.words = d.text.trim().split(/\s+/).filter(Boolean).length;
+      d.words = countWords(d.text);
       return d;
     } catch { return null; }
   }
-  function clearDraft() { localStorage.removeItem(LS_DRAFT); }
+  function clearDraft() { clearTimeout(draftTimer); localStorage.removeItem(LS_DRAFT); }
+
+  // Asked before anything replaces the question on screen. A few words are
+  // not worth a dialog; a real answer is.
+  function okToLeaveDraft() {
+    saveDraft();
+    const d = loadDraft();
+    if (!d || d.words < 12) return true;
+    return confirm(`You have an unfinished Task ${d.task} answer (${d.words} words).\n\nStart something new and delete it?`);
+  }
 
   function resumeDraft() {
     const d = loadDraft();
     if (!d) return false;
-    state.task = d.task; state.mode = d.mode; state.kind = d.kind || 'any';
-    if (d.band) setBand(d.band);
-    $('practiceTitle').textContent = d.task === 1 ? 'Task 1 — Academic' : 'Task 2 — Essay';
-    $('filterLabel').textContent = d.task === 1 ? 'Chart type' : 'Question type';
-    $('kindSelect').innerHTML = (d.task === 1 ? KINDS1 : KINDS2).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
-    $('kindSelect').value = state.kind;
-    renderModePills();
-    $('guidePanel').hidden = localStorage.getItem(LS_GUIDE) !== '1';
+    let cur = null;
+    if (d.task === 1 && d.chart) cur = restoreTask1(d.chart);
+    else if (d.task === 2 && d.q) cur = { ...d.q, prompt: d.q.q || d.prompt, rubric: T2_RUBRIC };
+    if (!cur) { clearDraft(); return false; }           // question no longer in the bank
 
-    let ok = false;
-    if (d.task === 1 && d.chart) {
-      const t = restoreTask1(d.chart);
-      if (t) { state.current = t; $('promptText').textContent = t.prompt; t.render($('chartArea')); ok = true; }
-    } else if (d.task === 2 && d.q) {
-      state.current = { ...d.q, prompt: d.q.q || d.prompt, rubric: 'Give reasons for your answer and include any relevant examples from your own knowledge or experience. Write at least 250 words.' };
-      $('chartArea').innerHTML = `<span class="band-tag">${esc(d.q.title)}${d.q.topic ? ' · ' + esc(d.q.topic) : ''}</span>`;
-      $('promptText').textContent = state.current.prompt;
-      ok = true;
-    }
-    if (!ok) { clearDraft(); return false; }           // question no longer in the bank
-
-    state.editing = true;
+    state.task = d.task === 2 ? 2 : 1;
+    state.mode = (MODES[state.task].find(([v]) => v === d.mode) || ['full'])[0];
+    state.kind = (state.task === 1 ? KINDS1 : KINDS2).some(([v]) => v === d.kind) ? d.kind : 'any';
+    state.current = cur;
+    state.model = null;
+    mountPractice();
+    renderQuestion();
     resetEditor();
     essay.value = d.text;
+    state.dirty = true;
     updateWords();
     updateRubric();
-    if (d.elapsed > 0) { state.timer.start = Date.now() - d.elapsed * 1000; state.timer.int = setInterval(tick, 1000); tick(); }
+    if (d.elapsed > 0) { state.timer.start = Date.now() - d.elapsed * 1000; startTimer(); }
     go('practice');
     return true;
-  }
-
-  /* ───────── what to do next ───────── */
-  function recommend() {
-    const h = loadHist();
-    const draft = loadDraft();
-    if (draft && draft.words >= 5) {
-      return {
-        kind: 'resume',
-        title: `Finish your Task ${draft.task} answer`,
-        reason: `You left ${draft.words} word${draft.words > 1 ? 's' : ''} unfinished${draft.at ? ' ' + ago(draft.at) : ''}.`,
-        cta: 'Continue writing',
-        run: () => { if (!resumeDraft()) { clearDraft(); renderHome(); } },
-      };
-    }
-    if (!h.length) {
-      return {
-        kind: 'task', task: 1, mode: 'full',
-        title: 'Task 1 — write a full answer',
-        reason: 'Start here: it is half the length of Task 2, and the chart gives you something concrete to describe.',
-        cta: 'Start · 20 min',
-        run: () => startTask(1),
-      };
-    }
-
-    const days = Math.floor((Date.now() - new Date(h[0].date).getTime()) / 86400000);
-    const t1 = h.filter((a) => a.task === 1).length;
-    const t2 = h.length - t1;
-
-    // weakest criterion across everything saved
-    const sums = { c1: 0, c2: 0, c3: 0, c4: 0 }; let n = 0;
-    h.forEach((a) => { const sc = a.result.scores || {}; if (sc.c1 != null) { n++; ['c1','c2','c3','c4'].forEach((k) => { sums[k] += Number(sc[k]) || 0; }); } });
-    const weak = n ? Object.keys(sums).map((k) => ({ k, v: sums[k] / n })).sort((a, b) => a.v - b.v)[0] : null;
-
-    if (days >= 4) {
-      return {
-        kind: 'drill', drill: 'paraphrase',
-        title: 'Warm up — rewrite the prompt',
-        reason: `It has been ${days} days. Two minutes on a short drill beats staring at a blank 40-minute essay.`,
-        cta: 'Start drill',
-        run: () => { go('drills'); openDrill('paraphrase'); },
-      };
-    }
-    if (t2 === 0 && t1 >= 2) {
-      return {
-        kind: 'task', task: 2, mode: 'full',
-        title: 'Task 2 — write a full essay',
-        reason: 'You have only done Task 1. Task 2 carries twice the marks of Task 1 in the real test.',
-        cta: 'Start · 40 min',
-        run: () => startTask(2),
-      };
-    }
-    if (weak && weak.k === 'c3') {
-      return {
-        kind: 'drill', drill: 'paraphrase',
-        title: 'Rewrite the prompt',
-        reason: `Lexical Resource is your weakest criterion (${weak.v.toFixed(1)} average). Paraphrasing is the fastest way to lift it.`,
-        cta: 'Start drill',
-        run: () => { go('drills'); openDrill('paraphrase'); },
-      };
-    }
-    if (weak && weak.k === 'c1') {
-      return {
-        kind: 'drill', drill: 'figures',
-        title: 'Check the figures',
-        reason: `Task Achievement is your weakest criterion (${weak.v.toFixed(1)} average). Misreading the chart is the usual cause.`,
-        cta: 'Start drill',
-        run: () => { go('drills'); openDrill('figures'); },
-      };
-    }
-    if (weak && weak.k === 'c2') {
-      return {
-        kind: 'task', task: 1, mode: 'overview',
-        title: 'Task 1 — overview only',
-        reason: `Coherence is your weakest criterion (${weak.v.toFixed(1)} average). The overview is where it shows most, and it takes five minutes.`,
-        cta: 'Start · 5 min',
-        run: () => { startTask(1); state.mode = 'overview'; renderModePills(); resetEditor(); updateRubric(); },
-      };
-    }
-    const next = t1 <= t2 ? 1 : 2;
-    return {
-      kind: 'task', task: next, mode: 'full',
-      title: `Task ${next} — write a full answer`,
-      reason: next === 1
-        ? 'Keep both tasks in rotation — you have written more Task 2 lately.'
-        : 'Keep both tasks in rotation — you have written more Task 1 lately.',
-      cta: `Start · ${next === 1 ? 20 : 40} min`,
-      run: () => startTask(next),
-    };
   }
 
   const ago = (ts) => {
@@ -487,10 +557,14 @@
   function renderHome() {
     const d = loadDraft();
     const bar = $('resumeBar');
-    if (!d) { bar.hidden = true; return; }
-    bar.hidden = false;
-    $('resumeTitle').textContent = `Continue your Task ${d.task} answer`;
-    $('resumeMeta').textContent = `${d.words} word${d.words > 1 ? 's' : ''} · ${ago(d.at)}`;
+    bar.hidden = !d;
+    if (d) {
+      $('resumeTitle').textContent = `Continue your Task ${d.task} answer`;
+      $('resumeMeta').textContent = `${d.words} word${d.words === 1 ? '' : 's'} · ${ago(d.at)}`;
+    }
+    const left = (task) => { const p = poolFor(task, 'any'); return `${p.length} questions · ${p.filter((x) => seen[x.id] && seen[x.id][1]).length} answered`; };
+    $('tileCount1').textContent = left(1);
+    $('tileCount2').textContent = left(2);
   }
   $('resumeBar').addEventListener('click', () => { if (!resumeDraft()) { clearDraft(); renderHome(); } });
 
@@ -538,10 +612,10 @@
   function renderProgress() {
     const h = loadHist().slice().reverse();      // oldest first
     const card = $('progressCard');
-    if (h.length < 1) { card.hidden = true; return; }
+    const bands = h.map((a) => Number(a.result.overall)).filter((n) => Number.isFinite(n));
+    if (!bands.length) { card.hidden = true; return; }
     card.hidden = false;
 
-    const bands = h.map((a) => Number(a.result.overall)).filter((n) => !Number.isNaN(n));
     const best = Math.max(...bands);
     const latest = bands[bands.length - 1];
     const first = bands[0];
@@ -569,13 +643,13 @@
       <div class="prog-row">
         <div class="prog-stat"><b>${fmtScore(latest)}</b><i>latest</i></div>
         <div class="prog-stat"><b>${fmtScore(best)}</b><i>best</i></div>
-        <div class="prog-stat"><b>${h.length}</b><i>answers written</i></div>
+        <div class="prog-stat"><b>${h.length}</b><i>answer${h.length === 1 ? '' : 's'} written</i></div>
         ${bands.length > 1 ? `<div class="prog-stat"><b class="${delta > 0 ? 'is-up' : delta < 0 ? 'is-down' : ''}">${delta > 0 ? '+' : ''}${delta.toFixed(1)}</b><i>since your first</i></div>` : ''}
       </div>
       ${bands.length > 1 ? sparkline(bands) : ''}
       ${weakest ? `<p class="prog-note">${ico('target')}<span>Your weakest criterion is <b>${esc(CRIT_NAMES[weakest.k])}</b>, averaging ${weakest.v.toFixed(1)}. Working on this will raise your overall band fastest.</span></p>` : ''}
       ${top.length ? `<div class="g-label" style="margin-top:14px">Most frequent issues</div>
-        <ul class="prog-errors">${top.map(([name, c]) => `<li><span>${esc(name)}</span><b>${c} times</b></li>`).join('')}</ul>` : ''}`;
+        <ul class="prog-errors">${top.map(([name, c]) => `<li><span>${esc(name)}</span><b>${c} time${c === 1 ? '' : 's'}</b></li>`).join('')}</ul>` : ''}`;
   }
 
   function sparkline(vals) {
@@ -590,7 +664,7 @@
     const last = pts[pts.length - 1].split(',');
     return `<svg class="spark" viewBox="0 0 ${w} ${hgt}" preserveAspectRatio="none" aria-label="Band over time">
       <polyline points="${pts.join(' ')}" />
-      <circle cx="${last[0]}" cy="${last[1]}" r="2.2" />
+      <line class="spark-dot" x1="${last[0]}" y1="${last[1]}" x2="${last[0]}" y2="${last[1]}" />
     </svg>`;
   }
 
